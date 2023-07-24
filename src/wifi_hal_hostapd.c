@@ -1033,6 +1033,8 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     struct hostapd_rate_data *rate;
     unsigned int global_op_class;
     int freq1;
+    int cf1;
+    u8 seg0;
     int *preassoc_basic_rates={0};
     int *preassoc_supp_rates={0};
     char basic_buf[32] = {0};
@@ -1164,26 +1166,30 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     get_coutry_str_from_code(param->countryCode, country);
 
     iface->freq = ieee80211_chan_to_freq(country, param->op_class, param->channel);
-    freq1 = iface->freq;
-    if ((iface->conf->secondary_channel = get_sec_channel_offset(radio, iface->freq)) == 0) {
-        wifi_hal_info_print("%s:%d: Failed to get sec channel offset for dev:%d\n", __func__, __LINE__, radio->index);
-    }
-
+    cf1 = iface->freq;
+    freq1 = cf1;
 
     switch (param->channelWidth) {
         case WIFI_CHANNELBANDWIDTH_20MHZ:
             break;
 
         case WIFI_CHANNELBANDWIDTH_40MHZ:
-            freq1 = iface->freq + iface->conf->secondary_channel*10;
+            if ((iface->conf->secondary_channel = get_sec_channel_offset(radio, iface->freq)) == 0) {
+                wifi_hal_info_print("%s:%d: Failed to get sec channel offset for dev:%d\n", __func__, __LINE__, radio->index);
+            }
+            cf1 = iface->freq + iface->conf->secondary_channel*10;
             break;
 
         case WIFI_CHANNELBANDWIDTH_80MHZ:
-            freq1 = get_bw80_center_freq(param, country);
+            cf1 = get_bw80_center_freq(param, country);
+            freq1 = cf1 - 30;
+            iface->conf->secondary_channel = (abs(iface->freq - freq1) / 20) % 2 == 0 ? 1 : -1;
             break;
 
         case WIFI_CHANNELBANDWIDTH_160MHZ:
-            freq1 = get_bw160_center_freq(param, country);
+            cf1 = get_bw160_center_freq(param, country);
+            freq1 = cf1 - 70;
+            iface->conf->secondary_channel = (abs(iface->freq - freq1) / 20) % 2 == 0 ? 1 : -1;
             break;
 
         case WIFI_CHANNELBANDWIDTH_80_80MHZ:
@@ -1193,11 +1199,13 @@ int update_hostap_iface(wifi_interface_info_t *interface)
             break;
     }
 
-    hostapd_set_oper_centr_freq_seg0_idx(interface->u.ap.hapd.iconf, 36 + (freq1 - 5180) / 5);
+    ieee80211_freq_to_chan(cf1, &seg0);
+
+    hostapd_set_oper_centr_freq_seg0_idx(interface->u.ap.hapd.iconf, seg0);
 
     global_op_class = (unsigned int) country_to_global_op_class(country, (unsigned char)param->op_class);
     wifi_hal_info_print("%s:%d:interface name:%s country:%s op class:%d global op class:%d channel:%d frequency:%d center_freq1:%d\n", __func__, __LINE__, 
-        interface->name, country, param->op_class, global_op_class, param->channel, iface->freq, freq1);
+        interface->name, country, param->op_class, global_op_class, param->channel, iface->freq, cf1);
     if (interface->u.ap.iface_initialized == false) {
         dl_list_init(&iface->sta_seen);
         interface->u.ap.iface_initialized = true;
