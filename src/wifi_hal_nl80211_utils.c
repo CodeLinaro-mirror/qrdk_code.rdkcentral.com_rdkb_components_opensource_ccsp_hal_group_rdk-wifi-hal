@@ -75,6 +75,25 @@ wifi_interface_name_idex_map_t interface_index_map[] = {
     {1, 1,  "wl1",     "brlan1",    0,    15,     "mesh_sta_5g"},
 #endif
 
+#ifdef TCHCBRV2_PORT // for Broadcom based platforms
+    {0, 0,  "wl0.1",   "brlan0",  100,    0,      "private_ssid_2g"},
+    {1, 1,  "wl1.1",   "brlan0",  100,    1,      "private_ssid_5g"},
+    {0, 0,  "wl0.2",   "brlan1",  101,    2,      "iot_ssid_2g"},
+    {1, 1,  "wl1.2",   "brlan1",  101,    3,      "iot_ssid_5g"},
+    {0, 0,  "wl0.3",   "brlan2",  102,    4,      "hotspot_open_2g"},
+    {1, 1,  "wl1.3",   "brlan3",  103,    5,      "hotspot_open_5g"},
+    {0, 0,  "wl0.4",   "br106",   106,    6,      "lnf_psk_2g"},
+    {1, 1,  "wl1.4",   "br106",   106,    7,      "lnf_psk_5g"},
+    {0, 0,  "wl0.5",   "brlan4",  104,    8,      "hotspot_secure_2g"},
+    {1, 1,  "wl1.5",   "brlan5",  105,    9,      "hotspot_secure_5g"},
+    {0, 0,  "wl0.6",   "br106",   106,    10,     "lnf_radius_2g"},
+    {1, 1,  "wl1.6",   "br106",   106,    11,     "lnf_radius_5g"},
+    {0, 0,  "wl0.7",   "brlan112",  0,    12,     "mesh_backhaul_2g"},
+    {1, 1,  "wl1.7",   "brlan113",  0,    13,     "mesh_backhaul_5g"},
+    {0, 0,  "wl0",     "brlan1",    0,    14,     "mesh_sta_2g"},
+    {1, 1,  "wl1",     "brlan1",    0,    15,     "mesh_sta_5g"},
+#endif
+
 #ifdef CMXB7_PORT // for Intel based platforms  
     {1, 0,  "wlan0.0",   "brlan0",  100, 0,      "private_ssid_2g"},
     {0, 1,  "wlan2.0",   "brlan0",  100, 1,      "private_ssid_5g"},
@@ -186,7 +205,7 @@ wifi_interface_name_idex_map_t interface_index_map[] = {
 };
 
 static radio_interface_mapping_t l_radio_interface_map[] = {
-#if defined(TCXB7_PORT) || defined(SKYSR213_PORT)
+#if defined(TCXB7_PORT) || defined(SKYSR213_PORT) || defined(TCHCBRV2_PORT)
     { 0, 0, "radio1", "wl0"},
     { 1, 1, "radio2", "wl1"},
 #endif
@@ -267,6 +286,31 @@ const wifi_driver_info_t  driver_info = {
     "tcxb8",
     "dhd",
     {"Xfinity Wireless Gateway","Technicolor","XB8","CGM4981COM","Model Description","Model URL","267","WPS Access Point","Manufacturer URL"},
+    platform_pre_init,
+    platform_post_init,
+    platform_set_radio,
+    platform_set_radio_pre_init,
+    platform_pre_create_vap,
+    platform_create_vap,
+    platform_get_ssid_default,
+    platform_get_keypassphrase_default,
+    platform_get_radius_key_default,
+    platform_get_wps_pin_default,
+    platform_get_country_code_default,
+    platform_wps_event,
+    platform_flags_init,
+    platform_get_aid,
+    platform_free_aid,
+    platform_sync_done,
+    platform_update_radio_presence,
+    platform_set_txpower,
+#endif
+
+
+#ifdef TCHCBRV2_PORT // for Broadcom based platforms
+    "cbrv2",
+    "dhd",
+    {"Xfinity Wireless Gateway","Technicolor","CBRV2","CGA4332COM","Model Description","Model URL","267","WPS Access Point","Manufacturer URL"},
     platform_pre_init,
     platform_post_init,
     platform_set_radio,

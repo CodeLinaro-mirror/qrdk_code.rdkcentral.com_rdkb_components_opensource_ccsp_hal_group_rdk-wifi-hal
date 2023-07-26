@@ -514,7 +514,7 @@ int platform_get_ssid_default(char *ssid, int vap_index){
             return 0;
         }
     }else if(is_wifi_hal_vap_xhs(vap_index)) {
-#if defined(SKYSR300_PORT) || defined(SKYSR213_PORT)
+#if defined(SKYSR300_PORT) || defined(SKYSR213_PORT) || defined(TCHCBRV2_PORT)
         return nvram_get_current_ssid(ssid, vap_index);
 #else
         /* XB7 string is 'Default XHS SSID for 2.4GHZ and 5.0GHZ:' */
