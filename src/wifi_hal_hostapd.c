@@ -987,15 +987,31 @@ int init_hostap_hw_features(wifi_interface_info_t *interface)
     return RETURN_OK;
 }
 
-int update_hostap_dtim_period(wifi_radio_info_t *radio)
+int update_hostap_radio_param(wifi_radio_info_t *radio, const wifi_radio_operationParam_t *newParam)
 {
     wifi_interface_info_t *interface = NULL;
-    struct hostapd_bss_config *conf = NULL;
 
     if (radio == NULL) {
         wifi_hal_error_print("%s:%d:wifi_radio_info is NULL\n", __func__, __LINE__);
         return RETURN_ERR;
     }
+
+    if (newParam == NULL) {
+        wifi_hal_error_print("%s:%d:newParam is NULL\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    /* Check if certain radio parameters need to be updated */
+    if ((radio->oper_param.dtimPeriod == newParam->dtimPeriod) && (radio->oper_param.stbcEnable == newParam->stbcEnable)) {
+        /* no need to update */
+        return RETURN_OK;
+    }
+
+    /* Update params in radio structure */
+    radio->oper_param.dtimPeriod = newParam->dtimPeriod;
+    radio->oper_param.stbcEnable = newParam->stbcEnable;
+
+    /* Update settings in all VAPS */
+
 
     interface = hash_map_get_first(radio->interface_map);
     if (interface == NULL ) {
@@ -1006,8 +1022,26 @@ int update_hostap_dtim_period(wifi_radio_info_t *radio)
     while (interface != NULL) {
         if (interface->vap_info.vap_mode == wifi_vap_mode_ap) {
             pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-            conf = &interface->u.ap.conf;
-            conf->dtim_period = radio->oper_param.dtimPeriod;
+            struct hostapd_bss_config *conf = &interface->u.ap.conf;
+            struct hostapd_iface *iface = &interface->u.ap.iface;
+
+            /* - update dtimPeriod */
+            conf->dtim_period = newParam->dtimPeriod;
+
+            /* - update stbc */
+            if (iface->conf && iface->current_mode) {
+                /* 1. cleanup TX STBC bit in HT_CAPS and VHT_CAPS */
+                iface->conf->ht_capab &= ~HT_CAP_INFO_TX_STBC;
+                iface->conf->vht_capab &= ~VHT_CAP_TXSTBC;
+
+                /* 2. if stbc support is enabled, copy bit from HW caps */
+
+                if (newParam->stbcEnable) {
+                    /* if stbc support is enabled, copy bit from HW caps */
+                    iface->conf->ht_capab |= (iface->current_mode->ht_capab & HT_CAP_INFO_TX_STBC);
+                    iface->conf->vht_capab |= (iface->current_mode->vht_capab & VHT_CAP_TXSTBC);
+                }
+            }
             pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
         }
         interface = hash_map_get_next(radio->interface_map, interface);
@@ -1240,6 +1274,11 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         iface->conf->vht_capab |= VHT_CAP_SUPP_CHAN_WIDTH_160MHZ;
     }
 
+    if (!param->stbcEnable) {
+        // if stbc support is disabled, cleanup this bit in HT_CAPS and VHT_CAPS
+        iface->conf->ht_capab &= ~HT_CAP_INFO_TX_STBC;
+        iface->conf->vht_capab &= ~VHT_CAP_TXSTBC;
+    }
     /* By default, use the per-radio values */
     iface->extended_capa = radio->driver_data.extended_capa;
     iface->extended_capa_mask = radio->driver_data.extended_capa_mask;

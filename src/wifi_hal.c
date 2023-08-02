@@ -525,9 +525,8 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         }
     }
 
-    if (radio->configured && radio->oper_param.enable && (radio->oper_param.dtimPeriod != operationParam->dtimPeriod)) {
-        radio->oper_param.dtimPeriod = operationParam->dtimPeriod;
-        update_hostap_dtim_period(radio);
+    if (radio->configured && radio->oper_param.enable) {
+        update_hostap_radio_param(radio, operationParam);
     }
 
     if (radio->oper_param.countryCode != operationParam->countryCode) {

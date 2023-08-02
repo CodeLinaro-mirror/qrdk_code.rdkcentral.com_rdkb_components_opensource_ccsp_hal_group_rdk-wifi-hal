@@ -646,7 +646,7 @@ int     update_hostap_data(wifi_interface_info_t *interface);
 int     update_hostap_interfaces(wifi_radio_info_t *radio);
 int     update_hostap_interface_params(wifi_interface_info_t *interface);
 int     update_hostap_config_params(wifi_radio_info_t *radio);
-int     update_hostap_dtim_period(wifi_radio_info_t *radio);
+int     update_hostap_radio_param(wifi_radio_info_t *radio, const wifi_radio_operationParam_t *newParam);
 int     nl80211_get_channel_bw_conn(wifi_interface_info_t *interface);
 void    update_wpa_sm_params(wifi_interface_info_t *interface);
 void    update_eapol_sm_params(wifi_interface_info_t *interface);
