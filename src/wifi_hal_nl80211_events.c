@@ -852,14 +852,15 @@ static int _wlan_wifi_drv_to_hal_csi_data(wifi_csi_data_t *hal_csi, wifi_drv_csi
     }
 
     hal_frame->time_stamp = (((ULLONG)time_stamp1 << CSI_TIMESTAMP_BIT_POS) | (ULLONG)time_stamp2);
+
     for(i = 0; i < min(MAX_SUB_CARRIERS, WIFI_DRV_MAX_SUB_CARRIERS); i++) {
         for(j = 0; j < min(MAX_NR, WIFI_DRV_MAX_NR_B0); j++) {
             for(k = 0; k < min(MAX_NC, WIFI_DRV_MAX_NC); k++) {
-                hal_csi->csi_matrix[i][j][k] = (UINT)csi_matrix[z++];
+                int index = (i*csi_matrix_size[0]*csi_matrix_size[1]) + (j * csi_matrix_size[0]) + k;
+                hal_csi->csi_matrix[i][j][k] = (UINT)csi_matrix[index];
             }
         }
     }
-
     return RETURN_OK;
 
     /* EVM matrix not supported */
