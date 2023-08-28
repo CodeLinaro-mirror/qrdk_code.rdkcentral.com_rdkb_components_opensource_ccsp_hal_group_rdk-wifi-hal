@@ -1531,10 +1531,14 @@ int get_sec_channel_offset(wifi_radio_info_t *radio, int freq)
 
     for (i = 0; i < radio->hw_modes[band].num_channels; i++) {
         if (freq == radio->channel_data[band][i].freq) {
-            if (radio->channel_data[band][i].allowed_bw & HOSTAPD_CHAN_WIDTH_40P)
-                return 1;
-            if (radio->channel_data[band][i].allowed_bw & HOSTAPD_CHAN_WIDTH_40M)
-                return -1;
+            /* sec_chan_offset for 20MHz will be 0. For bandwidth 40MHz, 80MHz sec_chan_offset will be a non-zero value*/
+	    if (radio->oper_param.channelWidth != WIFI_CHANNELBANDWIDTH_20MHZ) {
+		if (radio->channel_data[band][i].allowed_bw & HOSTAPD_CHAN_WIDTH_40P)
+		    return 1;
+		if (radio->channel_data[band][i].allowed_bw & HOSTAPD_CHAN_WIDTH_40M)
+		    return -1;
+	    }
+	    break;
         }
     }
 

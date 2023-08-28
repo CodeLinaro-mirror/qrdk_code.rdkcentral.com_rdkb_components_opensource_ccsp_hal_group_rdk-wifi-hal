@@ -4673,10 +4673,11 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
 
     while (interface != NULL) {
         if (interface->bss_started) {
-            wifi_hal_dbg_print("Switch channel on %s\n", interface->name);
+            wifi_hal_dbg_print("Switch channel on %s bandwidth:%d center_freq:%d chan_freq:%d sec_chan_offset:%d \n", interface->name, bandwidth, freq1, freq, sec_chan_offset);
             pthread_mutex_lock(&g_wifi_hal.hapd_lock);
             hostapd_set_oper_centr_freq_seg1_idx(interface->u.ap.hapd.iconf, 0);
             hostapd_set_oper_centr_freq_seg0_idx(interface->u.ap.hapd.iconf, seg0);
+            interface->u.ap.hapd.iface->conf->secondary_channel = sec_chan_offset;
 
             switch (param->channelWidth) {
             case WIFI_CHANNELBANDWIDTH_20MHZ:
