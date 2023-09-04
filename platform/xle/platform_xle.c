@@ -5,6 +5,7 @@
 #include "wlcsm_lib_api.h"
 
 #define BUFFER_LENGTH_WIFIDB 256
+#define BUFLEN_128  128
 
 /* API to get encrypted default psk and ssid. */
 static int get_default_encrypted_password (char* password);
@@ -90,6 +91,58 @@ int platform_post_init(wifi_vap_info_map_t *vap_map)
     return 0;
 }
 
+void set_decimal_nvram_param(char *param_name, unsigned int value)
+{
+    char temp_buff[8];
+    memset(temp_buff, 0 ,sizeof(temp_buff));
+    snprintf(temp_buff, sizeof(temp_buff), "%d", value);
+    wlcsm_nvram_set(param_name, temp_buff);
+}
+
+void set_string_nvram_param(char *param_name, char *value)
+{
+    wlcsm_nvram_set(param_name, value);
+}
+
+int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+{
+    wifi_hal_dbg_print("%s \n", __func__);
+    if (operationParam == NULL) {
+        wifi_hal_dbg_print("%s:%d Invalid Argument \n", __FUNCTION__, __LINE__);
+        return -1;
+    }
+    char temp_buff[BUF_SIZE];
+    char param_name[NVRAM_NAME_SIZE];
+    wifi_radio_info_t *radio;
+    radio = get_radio_by_rdk_index(index);
+    if (radio == NULL) {
+        wifi_hal_dbg_print("%s:%d:Could not find radio index:%d\n", __func__, __LINE__, index);
+        return RETURN_ERR;
+    }
+    if (radio->radio_presence == false) {
+        wifi_hal_dbg_print("%s:%d Skip this radio %d. This is in sleeping mode\n", __FUNCTION__, __LINE__, index);
+        return 0;
+    }
+    if (radio->oper_param.countryCode != operationParam->countryCode) {
+        memset(temp_buff, 0 ,sizeof(temp_buff));
+        get_coutry_str_from_code(operationParam->countryCode, temp_buff);
+        if (wifi_setRadioCountryCode(index, temp_buff) != RETURN_OK) {
+            wifi_hal_dbg_print("%s:%d Failure in setting country code as %s in radio index %d\n", __FUNCTION__, __LINE__, temp_buff, index);
+            return -1;
+        }
+        if (wifi_applyRadioSettings(index) != RETURN_OK) {
+            wifi_hal_dbg_print("%s:%d Failure in applying Radio settings in radio index %d\n", __FUNCTION__, __LINE__, index);
+            return -1;
+        }
+        //Updating nvram param
+        memset(param_name, 0 ,sizeof(param_name));
+        sprintf(param_name, "wl%d_country_code", index);
+        set_string_nvram_param(param_name, temp_buff);
+    }
+    
+    return 0;
+}
+
 int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
 {
     wifi_hal_dbg_print("%s \n", __func__);
@@ -97,12 +150,6 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
 }
 
 int platform_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
-{
-    wifi_hal_dbg_print("%s \n", __func__);
-    return 0;
-}
-
-int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
 {
     wifi_hal_dbg_print("%s \n", __func__);
     return 0;
