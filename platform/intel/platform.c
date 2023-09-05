@@ -1,5 +1,9 @@
+#include <fcntl.h>
 #include <stddef.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/shm.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <net/if_arp.h>
@@ -27,6 +31,9 @@
 #define WIFI6_2G_UCI "11bgnax"
 #define WIFI5_5G_UCI "11anac"
 #define WIFI6_5G_UCI "11anacax"
+
+#define RADIO_VAP_STATUS_SHM_OBJ_SIZE 1024
+#define RADIO_VAP_STATUS_SHM_OBJ_NAME "radio_vap_status_info"
 
 int platform_pre_init()
 {
@@ -553,6 +560,81 @@ int platform_get_wps_pin_default(char *pin)
     return -1;
 }
 
+static int update_radio_vap_status_shm(void)
+{
+    int shm_fd;
+    void* ptr;
+    FILE *out;
+
+    shm_fd = shm_open(RADIO_VAP_STATUS_SHM_OBJ_NAME, O_CREAT | O_RDWR, 0666);
+    if (shm_fd == -1) {
+        wifi_hal_error_print("%s:%d: shm_open failed, errno %d\n", __func__, __LINE__, errno);
+        return RETURN_ERR;
+    }
+    if (ftruncate(shm_fd, RADIO_VAP_STATUS_SHM_OBJ_SIZE) == -1) {
+        wifi_hal_error_print("%s:%d: ftruncate failed, errno %d\n", __func__, __LINE__, errno);
+        close(shm_fd);
+        return RETURN_ERR;
+    }
+    ptr = mmap(0, RADIO_VAP_STATUS_SHM_OBJ_SIZE, PROT_WRITE, MAP_SHARED, shm_fd, 0);
+    if (ptr == MAP_FAILED) {
+        wifi_hal_error_print("%s:%d: mmap failed, errno %d\n", __func__, __LINE__, errno);
+        close(shm_fd);
+        return RETURN_ERR;
+    }
+    close(shm_fd);
+
+    memset(ptr, 0, RADIO_VAP_STATUS_SHM_OBJ_SIZE);
+    out = fmemopen(ptr, RADIO_VAP_STATUS_SHM_OBJ_SIZE, "a");
+    if (out == NULL) {
+        wifi_hal_error_print("%s:%d: fmemopen failed, errno %d\n", __func__, __LINE__, errno);
+        munmap(ptr, RADIO_VAP_STATUS_SHM_OBJ_SIZE);
+        return RETURN_ERR;
+    }
+
+    for(unsigned int index = 0; index < g_wifi_hal.num_radios; index++) {
+        wifi_interface_info_t *interface;
+        wifi_radio_info_t *radio;
+
+        radio = get_radio_by_rdk_index(index);
+        if (radio == NULL) {
+            wifi_hal_error_print("%s:%d: Could not find radio index:%d\n", __func__, __LINE__, index);
+            continue;
+        }
+
+        fprintf(out, "radio:%d, status:%d\n", radio->rdk_radio_index, radio->oper_param.enable);
+
+        if (radio->interface_map == NULL) {
+            wifi_hal_error_print("%s:%d: Interface map is NULL for radio index:%d\n", __func__, __LINE__, index);
+            continue;
+        }
+
+        interface = hash_map_get_first(radio->interface_map);
+        if (interface == NULL) {
+            wifi_hal_error_print("%s:%d: Interface map is empty for radio index:%d\n", __func__, __LINE__, index);
+            continue;
+        }
+
+        while (interface != NULL) {
+            // on CMXB7 platform radio interfaces have vap_index -1
+            // therefore check for interface vap_index
+            // and don't add radio interfaces to vap map
+            if ((int)interface->vap_info.vap_index >= 0) {
+                fprintf(out, "vap:%.2d, status:%d, mac:%.2X:%.2X:%.2X:%.2X:%.2X:%.2X, interface:%s\n",
+                        interface->vap_info.vap_index, interface->interface_status,
+                        interface->mac[0], interface->mac[1], interface->mac[2],
+                        interface->mac[3], interface->mac[4], interface->mac[5],
+                        interface->name);
+            }
+            interface = hash_map_get_next(radio->interface_map, interface);
+        }
+    }
+
+    fclose(out);
+    munmap(ptr, RADIO_VAP_STATUS_SHM_OBJ_SIZE);
+    return RETURN_OK;
+}
+
 int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
 {
     char temp_buff[MAX_UCI_BUF_LEN];
@@ -622,6 +704,10 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
 
     uci_converter_commit_wireless();
     uci_converter_free_local_uci_context();
+
+    if(update_radio_vap_status_shm() == -1) {
+        wifi_hal_error_print("%s:%d: update_radio_vap_status_shm failed\n", __func__, __LINE__);
+    }
 
     return 0;
 }
@@ -780,6 +866,11 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
     }
     uci_converter_commit_wireless();
     uci_converter_free_local_uci_context();
+
+    if(update_radio_vap_status_shm() == -1) {
+        wifi_hal_error_print("%s:%d: update_radio_vap_status_shm failed\n", __func__, __LINE__);
+    }
+
     return 0;
 }
 

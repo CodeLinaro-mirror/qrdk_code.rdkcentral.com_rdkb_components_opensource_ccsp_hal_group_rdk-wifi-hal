@@ -60,6 +60,7 @@ endif
 if CMXB7_PORT
 librdk_wifihal_la_CPPFLAGS += -I$(top_srcdir)/../platform/intel
 librdk_wifihal_la_SOURCES += ../platform/intel/platform.c
+librdk_wifihal_la_LDFLAGS += -lrt
 # HAL-IPC server sources
 if HAL_IPC
 librdk_wifihal_la_CPPFLAGS += -I$(top_srcdir)/../hal_ipc/server/
