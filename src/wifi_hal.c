@@ -1191,13 +1191,17 @@ static int chann_to_freq(unsigned char chan)
 #ifdef WIFI_HAL_VERSION_3_PHASE2
 INT wifi_hal_addApAclDevice(INT apIndex, mac_address_t DeviceMacAddress)
 {
-    wifi_interface_info_t *interface;
+    wifi_interface_info_t *interface = NULL;
     wifi_vap_info_t *vap;
     acl_map_t *acl_map = NULL;
     mac_addr_str_t sta_mac_str;
     char *key = NULL;
 
     interface = get_interface_by_vap_index(apIndex);
+    if(!interface){
+        wifi_hal_error_print("%s:%d:interface for vap index:%d not found\n", __func__, __LINE__, apIndex);
+        return RETURN_ERR;
+    }
     vap = &interface->vap_info;
 
     key = to_mac_str(sta_mac, sta_mac_str);
@@ -1241,11 +1245,15 @@ INT wifi_hal_addApAclDevice(INT apIndex, mac_address_t DeviceMacAddress)
 #else
 INT wifi_hal_addApAclDevice(INT apIndex, CHAR *DeviceMacAddress)
 {
-    wifi_interface_info_t *interface;
+    wifi_interface_info_t *interface = NULL;
     wifi_vap_info_t *vap;
     acl_map_t *acl_map = NULL;
 
     interface = get_interface_by_vap_index(apIndex);
+    if(!interface){
+        wifi_hal_error_print("%s:%d:interface for vap index:%d not found\n", __func__, __LINE__, apIndex);
+        return RETURN_ERR;
+    }
     vap = &interface->vap_info;
     
     wifi_hal_dbg_print("%s:%d: Interface: %s MAC: %s\n",  __func__, __LINE__, interface->name, DeviceMacAddress);
@@ -1289,13 +1297,17 @@ INT wifi_hal_addApAclDevice(INT apIndex, CHAR *DeviceMacAddress)
 #ifdef WIFI_HAL_VERSION_3_PHASE2
 INT wifi_hal_delApAclDevice(INT apIndex, mac_address_t DeviceMacAddress)
 {
-    wifi_interface_info_t *interface;
+    wifi_interface_info_t *interface = NULL;
     wifi_vap_info_t *vap;
     acl_map_t *acl_map = NULL;
     mac_addr_str_t sta_mac_str;
     char *key = NULL;
 
     interface = get_interface_by_vap_index(apIndex);
+    if(!interface){
+        wifi_hal_error_print("%s:%d:interface for vap index:%d not found\n", __func__, __LINE__, apIndex);
+        return RETURN_ERR;
+    }
     vap = &interface->vap_info;
 
     key = to_mac_str(sta_mac, sta_mac_str);
@@ -1340,11 +1352,15 @@ INT wifi_hal_delApAclDevice(INT apIndex, mac_address_t DeviceMacAddress)
 #else
 INT wifi_hal_delApAclDevice(INT apIndex, CHAR *DeviceMacAddress)
 {
-    wifi_interface_info_t *interface;
+    wifi_interface_info_t *interface = NULL;
     wifi_vap_info_t *vap;
     acl_map_t *acl_map = NULL;
 
     interface = get_interface_by_vap_index(apIndex);
+    if(!interface){
+        wifi_hal_error_print("%s:%d:interface for vap index:%d not found\n", __func__, __LINE__, apIndex);
+        return RETURN_ERR;
+    }
     vap = &interface->vap_info;
     
     wifi_hal_dbg_print("%s:%d: Interface: %s MAC: %s\n", __func__, __LINE__, interface->name, DeviceMacAddress);
