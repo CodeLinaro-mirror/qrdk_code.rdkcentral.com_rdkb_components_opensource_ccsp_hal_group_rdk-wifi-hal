@@ -828,14 +828,6 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
 
         wifi_hal_dbg_print("%s:%d: Received action frame from: %s, category %d\n", __func__, __LINE__,
                            to_mac_str(sta, sta_mac_str), cat);
-
-        switch (cat) {
-        case wifi_action_frame_type_public:
-            handle_public_action_frame(vap->vap_index, sta, (wifi_publicActionFrameHdr_t *)mgmt, len);
-            break;
-        default:
-            break;
-        }
         break;
 
     case WLAN_FC_STYPE_DISASSOC:

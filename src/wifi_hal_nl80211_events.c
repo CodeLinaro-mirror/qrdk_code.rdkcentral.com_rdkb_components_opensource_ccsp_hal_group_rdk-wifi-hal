@@ -279,7 +279,7 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
         }
 
         callbacks = get_hal_device_callbacks();
-        if (callbacks->mgmt_frame_rx_callback) {
+        if (callbacks->mgmt_frame_rx_callback && mgmt_type != WIFI_MGMT_FRAME_TYPE_ACTION) {
             mgmt_frame.ap_index = vap->vap_index; 
             memcpy(mgmt_frame.sta_mac, sta, sizeof(mac_address_t));
             mgmt_frame.type = mgmt_type;
