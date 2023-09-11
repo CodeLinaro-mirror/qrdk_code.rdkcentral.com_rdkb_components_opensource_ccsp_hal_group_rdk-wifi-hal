@@ -927,6 +927,31 @@ int platform_set_txpower(void* priv, uint txpower)
     return res;
 }
 
+int platform_get_acl_num(int vap_index, uint *acl_count)
+{
+    FILE *fp;
+    char c;
+    char interface_name[8];
+    get_interface_name_from_vap_index(vap_index, interface_name);
+    char acl_path[50] = {};
+    snprintf(acl_path, sizeof(acl_path), "/proc/net/mtlk/%s/acl_list", interface_name);
+
+    fp = fopen(acl_path, "r");
+
+	if (fp == NULL) {
+		wifi_hal_dbg_print("%s:%d: acl_list failed to open hal acl count:%d\r\n", __func__, __LINE__, *acl_count);
+        return -1;
+	} else {
+        for (c = getc(fp); c != EOF; c = getc(fp)) {
+            if (c == '\n')
+                *acl_count = *acl_count + 1;
+        }
+        *acl_count = *acl_count - 2;
+        fclose(fp);
+    }
+    return 0;
+}
+
 int platform_get_radius_key_default(char *radius_key)
 {
     return -1;

@@ -159,3 +159,8 @@ int platform_get_radius_key_default(char *radius_key)
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
     return 0;	
 }
+
+int platform_get_acl_num(int vap_index, uint *acl_count)
+{
+    return 0;
+}

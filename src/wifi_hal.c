@@ -1446,6 +1446,15 @@ INT wifi_hal_delApAclDevices(INT apIndex)
     return nl80211_set_acl(interface);
 }
 
+INT wifi_hal_getApAclDeviceNum(INT apIndex, uint *aclCount)
+{
+    if (aclCount == NULL) {
+        wifi_hal_dbg_print("%s:%d: aclCount is NULL\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    return wifi_drv_getApAclDeviceNum(apIndex, aclCount) ? RETURN_ERR : RETURN_OK;
+}
+
 INT wifi_hal_setRadioTransmitPower(wifi_radio_index_t radioIndex, uint txpower)
 {
     wifi_radio_info_t *radio;

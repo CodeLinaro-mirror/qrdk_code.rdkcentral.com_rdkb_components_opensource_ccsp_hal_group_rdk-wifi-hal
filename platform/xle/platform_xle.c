@@ -330,3 +330,8 @@ int platform_set_txpower(void* priv, uint txpower)
 {
     return 0;
 }
+
+int platform_get_acl_num(int vap_index, uint *acl_count)
+{
+    return 0;
+}

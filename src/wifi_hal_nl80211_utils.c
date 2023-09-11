@@ -256,6 +256,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_get_acl_num,
 #endif
 
 #ifdef TCXB7_PORT // for Broadcom based platforms
@@ -280,6 +281,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_get_acl_num,
 #endif
 
 #ifdef TCXB8_PORT // for Broadcom based platforms
@@ -304,6 +306,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_get_acl_num,
 #endif
 
 
@@ -329,6 +332,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_get_acl_num,
 #endif
 
 #ifdef CMXB7_PORT
@@ -353,6 +357,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_get_acl_num,
 #endif
 
 #ifdef XLE_PORT // for Broadcom XLE
@@ -377,6 +382,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_get_acl_num,
 #endif
 
 #ifdef SKYSR213_PORT // for Broadcom HUB6
@@ -401,6 +407,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_get_acl_num,
 #endif
     
 };
@@ -2435,6 +2442,11 @@ platform_update_radio_presence_t get_platform_update_radio_presence_fn()
 platform_set_txpower_t get_platform_set_txpower_fn()
 {
     return driver_info.platform_set_txpower_fn;
+}
+
+platform_get_ApAclDeviceNum_t get_platform_ApAclDeviceNum_fn()
+{
+    return driver_info.platform_get_ApAclDeviceNum_fn;
 }
 
 bool lsmod_by_name(const char *name)

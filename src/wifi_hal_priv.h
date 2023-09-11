@@ -506,6 +506,7 @@ typedef int    (* platform_free_aid_t)(void* priv, u16* aid);
 typedef int    (* platform_sync_done_t)(void* priv);
 typedef int    (* platform_update_radio_presence_t)();
 typedef int    (* platform_set_txpower_t)(void* priv, uint txpower);
+typedef int    (* platform_get_ApAclDeviceNum_t)(int vap_index, uint *acl_count);
 
 struct ieee80211_he_cap_elem {
     u8 mac_cap_info[6];
@@ -562,6 +563,7 @@ typedef struct {
     platform_sync_done_t              platform_sync_done_fn;
     platform_update_radio_presence_t  platform_update_radio_presence_fn;
     platform_set_txpower_t            platform_set_txpower_fn;
+    platform_get_ApAclDeviceNum_t     platform_get_ApAclDeviceNum_fn;
 } wifi_driver_info_t;
 
 INT wifi_hal_init();
@@ -760,6 +762,8 @@ int nvram_get_current_ssid(char *l_ssid, int vap_index);
 int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm);
 int nl80211_set_regulatory_domain(wifi_countrycode_type_t country_code);
 int platform_get_channel_bandwidth(wifi_radio_index_t index, wifi_channelBandwidth_t *channelWidth);
+int wifi_drv_getApAclDeviceNum(int vap_index, uint *acl_count);
+int platform_get_acl_num(int vap_index, uint *acl_hal_count);
 #ifdef __cplusplus
 }
 #endif
@@ -823,6 +827,7 @@ platform_free_aid_t                 get_platform_free_aid_fn();
 platform_sync_done_t                get_platform_sync_done_fn();
 platform_update_radio_presence_t    get_platform_update_radio_presence_fn();
 platform_set_txpower_t              get_platform_set_txpower_fn();
+platform_get_ApAclDeviceNum_t get_platform_ApAclDeviceNum_fn();
 
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);

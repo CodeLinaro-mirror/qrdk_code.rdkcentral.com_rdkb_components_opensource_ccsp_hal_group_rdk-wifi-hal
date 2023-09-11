@@ -9416,6 +9416,18 @@ int wifi_drv_set_txpower(void* priv, uint txpower)
 #endif
 }
 
+int wifi_drv_getApAclDeviceNum(int vap_index, uint *acl_count)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+
+    platform_get_ApAclDeviceNum_t platform_get_ApAclDeviceNum_fn = get_platform_ApAclDeviceNum_fn();
+    if (platform_get_ApAclDeviceNum_fn != NULL){
+        return platform_get_ApAclDeviceNum_fn(vap_index, acl_count);
+    } else {
+        return 0;
+    }
+}
+
 const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .name = "nl80211",
     .desc = "Linux nl80211/cfg80211",
