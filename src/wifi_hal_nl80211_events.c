@@ -649,7 +649,6 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
 }
 
 #ifdef CMXB7_PORT
-#define MXL_VENDOR_EVENT_CSI 16
 
 #define WIFI_DRV_MAX_NR_B0          4
 #define WIFI_DRV_MAX_NR             5
@@ -673,6 +672,7 @@ typedef struct _wifi_drv_frame_info {
     unsigned short          cap_bw;
     int32_t                 num_sc;
     unsigned char           decimation;
+    int16_t                 frequency_offset;
     uint64_t                time_stamp;
 } __attribute__((aligned(1), packed)) wifi_drv_frame_info_t;
 
@@ -841,6 +841,7 @@ static int _wlan_wifi_drv_to_hal_csi_data(wifi_csi_data_t *hal_csi, wifi_drv_csi
     hal_frame->num_sc = (UINT)drv_frame->num_sc;
     hal_frame->decimation = (UCHAR)drv_frame->decimation;
     hal_frame->channel = (UINT)drv_frame->channel;
+    hal_frame->cfo = (INT)drv_frame->frequency_offset;
 
     /* CSI matrix */
     _wlan_wifi_parse_csi_matrix(drv_csi->csi_raw_data, csi_matrix, csi_matrix_size, &time_stamp1, &time_stamp2, &csi_parsing_error);
@@ -916,7 +917,7 @@ void nl80211_vendor_event_ltq(wifi_interface_info_t *interface, unsigned int sub
         case LTQ_NL80211_VENDOR_EVENT_FLUSH_STATIONS:
             ltq_nl80211_handle_flush_stations(hapd, data, len);
             break;
-        case MXL_VENDOR_EVENT_CSI:
+        case LTQ_NL80211_VENDOR_EVENT_CSI_STATS:
             prepare_to_call_process_csi(data,len);
             break;
         default:
