@@ -279,7 +279,21 @@ void init_hostap_bss(wifi_interface_info_t *interface)
     /* Default to strict CRL checking. */
     conf->check_crl_strict = 1;
 
-    
+    /* Vendor Specific IE */
+    platform_get_vendor_oui_t platform_get_vendor_oui_fn = get_platform_vendor_oui_fn();
+    if (platform_get_vendor_oui_fn != NULL) {
+        char vendor_oui[128] = {0};
+        struct wpabuf *elems = NULL;
+
+        if (platform_get_vendor_oui_fn(vendor_oui, sizeof(vendor_oui)) == 0) {
+            wifi_hal_dbg_print("%s:%d: vendor_oui = %s \n", __func__, __LINE__,vendor_oui);
+            elems = wpabuf_parse_bin(vendor_oui);
+
+            if (elems) {
+                conf->vendor_elements = elems;
+            }
+        }
+    }
 }
 
 void init_oem_config(wifi_interface_info_t *interface)

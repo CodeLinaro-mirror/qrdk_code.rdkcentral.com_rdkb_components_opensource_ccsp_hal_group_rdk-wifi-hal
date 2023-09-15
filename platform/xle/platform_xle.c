@@ -335,3 +335,8 @@ int platform_get_acl_num(int vap_index, uint *acl_count)
 {
     return 0;
 }
+
+int platform_get_vendor_oui(char *vendor_oui, int vendor_oui_len)
+{
+    return -1;
+}

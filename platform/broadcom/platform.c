@@ -1439,3 +1439,22 @@ int platform_set_txpower(void* priv, uint txpower)
 {
     return 0;
 }
+
+#if defined (_SR213_PRODUCT_REQ_)
+#define SKY_VENDOR_OUI "DD0480721502"
+int platform_get_vendor_oui(char *vendor_oui, int vendor_oui_len)
+{
+    if (NULL == vendor_oui) {
+        wifi_hal_error_print("%s:%d  Invalid parameter \n", __func__, __LINE__);
+        return -1;
+    }
+    strncpy(vendor_oui, SKY_VENDOR_OUI, vendor_oui_len - 1);
+
+    return 0;
+}
+#else
+int platform_get_vendor_oui(char *vendor_oui, int vendor_oui_len)
+{
+    return -1;
+}
+#endif /*_SR213_PRODUCT_REQ_ */
