@@ -636,7 +636,7 @@ static void remove_station_from_other_interfaces(wifi_interface_info_t *interfac
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
     iter = hash_map_get_first(radio->interface_map);
     while (iter != NULL) {
-        if (iter->index != interface->index) {
+        if (iter->index != interface->index && iter->vap_info.vap_mode == wifi_vap_mode_ap) {
             struct sta_info *station = ap_get_sta(&iter->u.ap.hapd, sta);
             if (station) {
                 wifi_hal_dbg_print("%s:%d: {phy %s (index %d), interface %s (ifindex %d)} stale sta %s on interface %s (ifindex %d)\n", __func__, __LINE__,
