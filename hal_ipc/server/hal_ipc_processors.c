@@ -22,6 +22,36 @@ static void cleanup_desc_scratch_buf(struct hal_ipc_processor_desc *desc)
     desc->scratch_buf = NULL;
 }
 
+int sync_hostapd_freq_param(unsigned int apIndex)
+{
+    wifi_interface_info_t *interface;
+    wifi_vap_info_t *vap;
+    wifi_radio_info_t *radio;
+    wifi_radio_operationParam_t *radio_param;
+    int freq;
+    char country[8] = { 0 };
+
+    interface = get_interface_by_vap_index(apIndex);
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: interface for ap index:%u not found\n", __func__, __LINE__, apIndex);
+        return RETURN_ERR;
+    }
+    vap = &interface->vap_info;
+    radio = get_radio_by_rdk_index(vap->radio_index);
+    radio_param = &radio->oper_param;
+
+    get_coutry_str_from_code(radio_param->countryCode, country);
+
+    freq = ieee80211_chan_to_freq(country, radio_param->op_class, radio_param->channel);
+    if (interface->u.ap.hapd.iface->freq != freq) {
+        wifi_hal_info_print("%s:%d: ap index:%u existing freq:%d curr freq:%d\n", __func__, __LINE__, apIndex, interface->u.ap.hapd.iface->freq, freq);
+        interface->u.ap.hapd.iface->freq = freq;
+    } else {
+        wifi_hal_dbg_print("%s:%d: ap index:%u existing freq:%d curr freq:%d\n", __func__, __LINE__, apIndex, interface->u.ap.hapd.iface->freq, freq);
+    }
+    return RETURN_OK;
+}
+
 //--------------------------------------------------------------------------------------------------
 int ipc_server_output(struct hal_ipc_processor_desc *desc,
                       void *arg1,
@@ -125,12 +155,17 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
 
             wifi_channelStats_t *input_output_channelStats_array, *chan_stats_tmp;
 
-            input_output_channelStats_array = (wifi_channelStats_t *) malloc(HAL_IPC_RADIO_CHANNELS_MAX*sizeof(wifi_channelStats_t));
+            if (array_size > HAL_IPC_RADIO_CHANNELS_MAX) {
+                array_size = HAL_IPC_RADIO_CHANNELS_MAX;
+            }
+
+            input_output_channelStats_array = (wifi_channelStats_t *) malloc(array_size * sizeof(wifi_channelStats_t));
 
             if (!input_output_channelStats_array) {
                 wifi_hal_error_print("%s:%d FAIL %s allocate memory for %d wifi_channelStats_t array\n", __func__, __LINE__, desc->name, HAL_IPC_RADIO_CHANNELS_MAX);
                 goto error_happened;
             }
+            memset((unsigned char*)&input_output_channelStats_array[0], 0, array_size * sizeof(wifi_channelStats_t));
 
             if (desc->scratch_buf_size != array_size*sizeof(wifi_channelStats_t)) {
                 wifi_hal_error_print("%s:%d FAIL %s incorrect data size received.\n", __func__, __LINE__, desc->name);
@@ -147,19 +182,20 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             // free memory allocated for client's input data in calling function
             cleanup_client_data(&client_scratch_buf, client_data_len);
 
-            // call OneWifi monitor functions to collect wifi_neighbor_ap2_t
-            app_get_radio_channel_stats_t callback_fn_chan_stats = hal_ipc_server_get_radio_channel_stats_callback();
-            if (!callback_fn_chan_stats) {
-                wifi_hal_error_print("%s:%d FAIL %s callback is NULL.\n", __func__, __LINE__, desc->name);
-                free(input_output_channelStats_array);
-                goto error_happened;
-            }
-
-            desc->ret = callback_fn_chan_stats(index, input_output_channelStats_array, &array_size);
+            wifi_hal_dbg_print("%s:%d Channel number[%d] array_size:%d\n",__func__,__LINE__, input_output_channelStats_array[0].ch_number, array_size);
+            desc->ret = wifi_hal_getRadioChannelStats(index, input_output_channelStats_array, array_size);
             if (desc->ret) {
                 wifi_hal_error_print("%s:%d FAIL call to %s returned %d code\n", __func__, __LINE__, desc->name, desc->ret);
                 free(input_output_channelStats_array);
                 goto error_happened;
+            }
+
+            for (int index = 0; index < array_size; index++) {
+                chan_stats_tmp = &input_output_channelStats_array[index];
+                wifi_hal_info_print("%s:%d array_size:%d,index:%d,Channel number :%d busyTx:%llu busyrx:%llu, ch_in_pool:%d ch_noise:%d ch_utilization:%d ch_utilization_total:%llu\n", __func__,
+                        __LINE__, array_size, index, chan_stats_tmp->ch_number, chan_stats_tmp->ch_utilization_busy_tx,
+                        chan_stats_tmp->ch_utilization_busy_rx, chan_stats_tmp->ch_in_pool, chan_stats_tmp->ch_noise,
+                        chan_stats_tmp->ch_utilization, chan_stats_tmp->ch_utilization_total);
             }
 
             // allocate new memory for server's output data
@@ -203,6 +239,9 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             chan_num = desc->in.start_neighbor_scan.chan_num;
             chan_list = (unsigned int*) malloc(sizeof(unsigned int));
 
+            if (dwell_time == 0) {
+                    dwell_time = 5;
+            }
             desc->ret = wifi_hal_startNeighborScan(index, scan_mode, dwell_time, chan_num, chan_list);
 
             if (desc->ret) {
@@ -219,22 +258,9 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             output_array_size = 0;
             wifi_neighbor_ap2_t *tmp_neighbr_ap;
 
-            wifi_neighbor_ap2_t *neighbor_ap_array = (wifi_neighbor_ap2_t*) malloc(HAL_IPC_MAX_NEIGHBOR_AP_COUNT*sizeof(wifi_neighbor_ap2_t));
-            if (!neighbor_ap_array) {
-                wifi_hal_error_print("%s:%d FAIL to allocate memory for %d wifi_neighbor_ap2_t array.\n", __func__, __LINE__, HAL_IPC_MAX_NEIGHBOR_AP_COUNT);
-                goto error_happened;
-            }
+            wifi_neighbor_ap2_t *neighbor_ap_array;
 
-            // call OneWifi monitor functions to collect wifi_neighbor_ap2_t
-            app_get_neighbor_ap2_t callback_fn_neighbor_ap = hal_ipc_server_get_neighbor_ap2_callback();
-            if (!callback_fn_neighbor_ap) {
-                wifi_hal_error_print("%s:%d FAIL %s callback is NULL.\n", __func__, __LINE__, desc->name);
-                cleanup_desc_scratch_buf(desc);
-                goto error_happened;
-            }
-
-            desc->ret = callback_fn_neighbor_ap(index, neighbor_ap_array, &output_array_size);
-
+            desc->ret = wifi_hal_getNeighboringWiFiStatus(index, &neighbor_ap_array, &output_array_size);
             if (desc->ret) {
                 wifi_hal_error_print("%s:%d FAIL call to %s returned %d code\n", __func__, __LINE__, desc->name, desc->ret);
                 cleanup_desc_scratch_buf(desc);
@@ -243,7 +269,13 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             }
 
             desc->out.get_neighbor_wifi_status.output_array_size = output_array_size;
-
+            if (!neighbor_ap_array) {
+                wifi_hal_error_print("%s:%d %s returned empty neighbor_ap_array.\n", __func__, __LINE__, desc->name);
+                desc->len = sizeof(hal_ipc_processor_desc_t);
+                cleanup_desc_scratch_buf(desc);
+                cleanup_client_data(&client_scratch_buf, client_data_len);
+                return 0;
+            }
             if (!output_array_size) {
                 wifi_hal_error_print("%s:%d %s returned empty neighbor_ap_array.\n", __func__, __LINE__, desc->name);
                 desc->len = sizeof(hal_ipc_processor_desc_t);
@@ -361,6 +393,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 output_array_size = HAL_IPC_MAX_STATS_ARRAY_NUM;
             }
 
+            desc->out.get_ap_assoc_dev_rx_stats_result.output_array_size = output_array_size;
             // free memory allocated for client's input data in calling function
             cleanup_client_data(&client_scratch_buf, client_data_len);
 
@@ -574,7 +607,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             desc->scratch_buf_size = 0;
 
             dev = (wifi_associated_dev3_t*) desc->scratch_buf;
-
+            mac_addr_str_t assoc_mac, dev_mac;
             for (unsigned int i = 0; i < output_array_size; i++) {
                 if (!memcpy((unsigned char*) dev, (unsigned char*) &associated_dev_array[i], sizeof(wifi_associated_dev3_t))) {
                     wifi_hal_error_print("%s:%d FAIL memcpy %s %d of %d diagnostic results \n", __func__, __LINE__, desc->name, i, output_array_size);
@@ -584,6 +617,9 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                     goto error_happened;
                 }
                 desc->scratch_buf_size += sizeof(wifi_associated_dev3_t);
+                to_mac_str(associated_dev_array[i].cli_MACAddress, assoc_mac);
+                to_mac_str(dev->cli_MACAddress, dev_mac);
+                wifi_hal_info_print("%s:%d assoc_mac:%s,dev_mac:%s,value of i:%d \n", __func__, __LINE__,assoc_mac,dev_mac,i);
                 dev++;
             }
             desc->len = sizeof(hal_ipc_processor_desc_t) + desc->scratch_buf_size;
@@ -710,6 +746,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             desc->scratch_buf = malloc(output_array_size*sizeof(wifi_associated_dev_rate_info_tx_stats_t));
             memset(desc->scratch_buf, 0, output_array_size*sizeof(wifi_associated_dev_rate_info_tx_stats_t));
 
+            desc->out.get_ap_assoc_dev_tx_stats_result.output_array_size = output_array_size;
             desc->scratch_buf_size = 0;
 
             tmp_tx_stats = (wifi_associated_dev_rate_info_tx_stats_t*) desc->scratch_buf;
@@ -855,6 +892,10 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 goto error_happened;
             }
 
+            wifi_hal_info_print("%s:%d name:%s ap_index:%d peer mac::%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, __LINE__, desc->name,
+                            desc->in.set_btm_request.ap_index, desc->in.set_btm_request.peer_mac[0], desc->in.set_btm_request.peer_mac[1],
+                            desc->in.set_btm_request.peer_mac[2], desc->in.set_btm_request.peer_mac[3],
+                            desc->in.set_btm_request.peer_mac[4], desc->in.set_btm_request.peer_mac[5]);
             desc->ret = wifi_hal_setBTMRequest( desc->in.set_btm_request.ap_index,
                                                 desc->in.set_btm_request.peer_mac,
                                                 btm_request);
@@ -917,6 +958,12 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 goto error_happened;
             }
 
+            sync_hostapd_freq_param(desc->in.set_rm_beacon_request.ap_index);
+            wifi_hal_info_print("%s:%d name:%s ap_index:%d peer mac::%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, __LINE__,
+                            desc->name, desc->in.set_rm_beacon_request.ap_index,
+                            desc->in.set_rm_beacon_request.peer_mac[0], desc->in.set_rm_beacon_request.peer_mac[1],
+                            desc->in.set_rm_beacon_request.peer_mac[2], desc->in.set_rm_beacon_request.peer_mac[3],
+                            desc->in.set_rm_beacon_request.peer_mac[4], desc->in.set_rm_beacon_request.peer_mac[5]);
             desc->ret = wifi_hal_setRMBeaconRequest(desc->in.set_rm_beacon_request.ap_index,
                                                     desc->in.set_rm_beacon_request.peer_mac,
                                                     beacon_request,
@@ -926,6 +973,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 free(beacon_request);
                 goto error_happened;
             }
+            desc->out.set_rm_beacon_request.dialog_token = dialog_token_output;
             free(beacon_request);
             break;
 
@@ -983,6 +1031,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 goto error_happened;
             }
 
+            wifi_hal_info_print("%s:%d name:%s ap_index:%d\n", __func__, __LINE__, desc->name, desc->in.set_neighbor_reports.ap_index);
             desc->ret = wifi_hal_setNeighborReports(desc->in.set_neighbor_reports.ap_index,
                                                     desc->in.set_neighbor_reports.num_neighbor_reports,
                                                     reports);
@@ -1105,6 +1154,7 @@ int ipc_client_notification_input(struct hal_ipc_processor_desc *desc,
             }
             
             desc->in.rm_beacon_report_event_data.apIndex = *(unsigned int*) arg1;
+            wifi_hal_info_print("%s:%d:: %s() ap_index:%d\n", __func__, __LINE__, desc->name, desc->in.rm_beacon_report_event_data.apIndex);
 
             desc->scratch_buf = (unsigned char*) malloc(sizeof(wifi_BeaconReport_t));
             if (!desc->scratch_buf) {
@@ -1133,6 +1183,7 @@ int ipc_client_notification_input(struct hal_ipc_processor_desc *desc,
                 return -1;
             }
             desc->in.btm_query_request_event_data.apIndex = *(unsigned int*) arg1;
+            wifi_hal_info_print("%s:%d:: %s() ap_index:%d\n", __func__, __LINE__, desc->name, desc->in.btm_query_request_event_data.apIndex);
             if (!memcpy((unsigned char*) &desc->in.btm_query_request_event_data.peerMac,
                         (unsigned char*) arg2,
                         sizeof(mac_address_t))) {
@@ -1172,29 +1223,26 @@ int ipc_client_notification_input(struct hal_ipc_processor_desc *desc,
                 wifi_hal_dbg_print("%s:%d function %s require 3 arguments.\n", __func__, __LINE__, desc->name);
                 return -1;
             }
+            mac_address_t sta_mac;
+            memset(sta_mac, 0, sizeof(mac_address_t));
+
             desc->in.btm_response_event_data.apIndex = *(unsigned int*) arg1;
+            wifi_hal_info_print("%s:%d:: %s() ap_index:%d peer_mac:%s\n", __func__, __LINE__, desc->name,
+                                    desc->in.btm_response_event_data.apIndex, (char *)arg2);
+            sscanf((char *)arg2, "%02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx", &sta_mac[0], &sta_mac[1], &sta_mac[2],&sta_mac[3], &sta_mac[4], &sta_mac[5]);
+
             if (!memcpy((unsigned char*) &desc->in.btm_response_event_data.peerMac,
-                        (unsigned char*) arg2,
+                        (unsigned char*) sta_mac,
                         sizeof(mac_address_t))) {
                 wifi_hal_dbg_print("%s:%d FAIL memcpy %s mac_address_t\n", __func__, __LINE__, desc->name);
                 return -1;
             }
-            
-            desc->scratch_buf = (unsigned char*) malloc(sizeof(wifi_BTMResponse_t));
-            if (!desc->scratch_buf) {
-                wifi_hal_dbg_print("%s:%d FAIL desc->scratch_buf malloc %s for wifi_BTMResponse_t\n", __func__, __LINE__, desc->name);
-                return -1;
-            }
-
-            if (!memcpy((unsigned char*) desc->scratch_buf,
+            if (!memcpy((unsigned char*) &desc->in.btm_response_event_data.response,
                         (unsigned char*) arg3,
                         sizeof(wifi_BTMResponse_t))) {
                 wifi_hal_dbg_print("%s:%d FAIL memcpy %s wifi_BTMResponse_t\n", __func__, __LINE__, desc->name);
-                free(desc->scratch_buf); 
                 return -1;
             }
-            desc->scratch_buf_size = sizeof(wifi_BTMResponse_t);
-            desc->len = sizeof(hal_ipc_processor_desc_t) + desc->scratch_buf_size;
             break;
 
         default:

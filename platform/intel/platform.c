@@ -980,6 +980,121 @@ int platform_sync_done(void* priv)
     return res;
 }
 
+int platform_get_vap_measurements(void *priv, struct intel_vendor_vap_info *vap_info)
+{
+    int ret;
+    struct wpabuf *rsp;
+
+    rsp = wpabuf_alloc(sizeof(*vap_info));
+    if (!rsp) {
+        return -ENOBUFS;
+    }
+
+#if HOSTAPD_VERSION >= 210 //2.10
+    ret = wifi_drv_vendor_cmd(priv, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_GET_VAP_MEASUREMENTS,
+                                NULL, 0, NESTED_ATTR_NOT_USED, rsp);
+#else
+    ret = wifi_drv_vendor_cmd(priv, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_GET_VAP_MEASUREMENTS,
+                                NULL, 0, rsp);
+#endif
+
+    if (ret) {
+        wifi_hal_error_print("%s: nl80211: sending/receiving GET_VAP_MEASUREMENTS "
+            "failed: %i (%s)", __func__, ret, strerror(-ret));
+        goto out;
+    }
+
+    if (rsp->used != sizeof(*vap_info)) {
+        ret = -EMSGSIZE;
+        wifi_hal_error_print("%s: nl80211: driver returned %zu bytes instead of %zu",
+            __func__, rsp->used, sizeof(*vap_info));
+        goto out;
+    }
+
+    memcpy(vap_info, rsp->buf, sizeof(*vap_info));
+
+out:
+    wpabuf_free(rsp);
+    return ret;
+}
+
+int platform_get_radio_info(void *priv, struct intel_vendor_radio_info *radio_info)
+{
+    int ret;
+    struct wpabuf *rsp;
+
+    rsp = wpabuf_alloc(sizeof(*radio_info));
+    if (!rsp) {
+        return -ENOBUFS;
+    }
+
+#if HOSTAPD_VERSION >= 210 //2.10
+    ret = wifi_drv_vendor_cmd(priv, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_GET_RADIO_INFO,
+                                NULL, 0, NESTED_ATTR_NOT_USED, rsp);
+#else
+    ret = wifi_drv_vendor_cmd(priv, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_GET_RADIO_INFO,
+                                NULL, 0, rsp);
+#endif
+
+    if (ret) {
+        wifi_hal_error_print("%s: nl80211: sending/receiving GET_RADIO_INFO "
+            "failed: %i (%s)", __func__, ret, strerror(-ret));
+        goto out;
+    }
+
+    if (rsp->used != sizeof(*radio_info)) {
+        ret = -EMSGSIZE;
+        wifi_hal_error_print("%s: nl80211: driver returned %zu bytes instead of %zu",
+            __func__, rsp->used, sizeof(*radio_info));
+        goto out;
+    }
+
+    memcpy(radio_info, rsp->buf, sizeof(*radio_info));
+
+out:
+    wpabuf_free(rsp);
+    return ret;
+}
+
+int platform_get_sta_measurements(void *priv, const u8 *sta_addr, struct intel_vendor_sta_info *sta_info)
+{
+    int ret;
+    struct wpabuf *rsp;
+
+    rsp = wpabuf_alloc(sizeof(*sta_info));
+    if (!rsp) {
+        return -ENOBUFS;
+    }
+
+#if HOSTAPD_VERSION >= 210 //2.10
+    ret = wifi_drv_vendor_cmd(priv, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_GET_STA_MEASUREMENTS,
+                                NULL, 0, NESTED_ATTR_NOT_USED, rsp);
+#else
+    ret = wifi_drv_vendor_cmd(priv, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_GET_STA_MEASUREMENTS,
+                                NULL, 0, rsp);
+#endif
+
+    if (ret) {
+        wifi_hal_error_print("%s: nl80211: sending/receiving GET_STA_MEASUREMENTS "
+            "failed: %i (%s)", __func__, ret, strerror(-ret));
+        goto out;
+    }
+
+    if (rsp->used != sizeof(*sta_info)) {
+        ret = -EMSGSIZE;
+        wifi_hal_error_print("%s: nl80211: driver returned %zu bytes instead of %zu",
+            __func__, rsp->used, sizeof(*sta_info));
+        goto out;
+    }
+
+    memcpy(sta_info, rsp->buf, sizeof(*sta_info));
+    wifi_hal_dbg_print("%s: nl80211: Received station measurements for station " MACSTR, __func__, MAC2STR(sta_addr));
+
+out:
+    wpabuf_free(rsp);
+    return ret;
+}
+
 int platform_set_txpower(void* priv, uint txpower)
 {
     int res = -1;
@@ -1155,14 +1270,14 @@ int platform_get_radio_phytemperature(wifi_radio_index_t index,
 // NOTE: to be removed after MxL provide implementation
 INT wifi_startNeighborScan(INT apIndex, wifi_neighborScanMode_t scan_mode, INT dwell_time, UINT chan_num, UINT *chan_list)
 {
-    return RETURN_OK;
+    return wifi_hal_startNeighborScan(apIndex, scan_mode, dwell_time, chan_num, chan_list);
 }
 
 //--------------------------------------------------------------------------------------------------
 // NOTE: to be removed after MxL provide implementation
 INT wifi_getNeighboringWiFiStatus(INT radio_index, wifi_neighbor_ap2_t **neighbor_ap_array, UINT *output_array_size)
 {
-    return RETURN_ERR;
+    return wifi_hal_getNeighboringWiFiStatus(radio_index, neighbor_ap_array, output_array_size);
 }
 
 //--------------------------------------------------------------------------------------------------

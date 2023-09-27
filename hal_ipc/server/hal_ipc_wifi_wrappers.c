@@ -67,31 +67,7 @@ INT wifi_hal_getRadioChannelStats(INT radioIndex,
         array_size = HAL_IPC_RADIO_CHANNELS_MAX;
     }
 
-    wifi_getRadioChannelStats(radioIndex, input_output_channelStats_array, array_size);
-
-    return 0;
-}
-
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_startNeighborScan( INT apIndex,
-                                wifi_neighborScanMode_t scan_mode,
-                                INT dwell_time,
-                                UINT chan_num,
-                                UINT *chan_list)
-{
-    wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
-    wifi_hal_dbg_print("%s:%d: \tNOTICE: EMTPY FUNCTION.\n", __func__, __LINE__);
-    return 0;
-}
-
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_getNeighboringWiFiStatus(  INT radioIndex,
-                                        wifi_neighbor_ap2_t **neighbor_ap_array,
-                                        UINT *output_array_size)
-{
-    wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
-    wifi_hal_dbg_print("%s:%d: \tNOTICE: EMTPY FUNCTION.\n", __func__, __LINE__);
-    return 0;
+    return wifi_getRadioChannelStats(radioIndex, input_output_channelStats_array, array_size);
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -175,6 +151,10 @@ INT wifi_hal_getApName( INT apIndex,
                         CHAR *output_string)
 {
     wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
+    if (apIndex >= get_total_num_of_vaps()) {
+        wifi_hal_dbg_print("%s:%d: Wrong vap_index:%d \n",__func__, __LINE__, apIndex);
+        return RETURN_ERR;
+    }
 
     if(get_interface_name_from_vap_index(apIndex, output_string) != RETURN_OK) {
         wifi_hal_error_print("%s:%d:Failed to get ap name for ap index:%d\n", __func__, __LINE__, apIndex);
@@ -183,7 +163,7 @@ INT wifi_hal_getApName( INT apIndex,
 
     wifi_hal_dbg_print("%s:%d: Requested index %d cloud name is %s.\n", __func__, __LINE__, apIndex, output_string);
 
-    return 0;
+    return RETURN_OK;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -275,9 +255,22 @@ INT wifi_hal_getApAssociatedDeviceTxStatsResult(INT radioIndex,
                                                 UINT *output_array_size,
                                                 ULLONG *handle)
 {
-    wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
-    wifi_hal_dbg_print("%s:%d: \tNOTICE: EMTPY FUNCTION.\n", __func__, __LINE__);
-    return 0;
+    int ret;
+
+    wifi_hal_info_print("%s:%d: Enter...radio_index:%d\n", __func__, __LINE__, radioIndex);
+
+    ret = wifi_getApAssociatedDeviceTxStatsResult(radioIndex, clientMacAddress, stats_array, output_array_size, handle);
+    if (ret == RETURN_OK) {
+        wifi_associated_dev_rate_info_tx_stats_t *stats_tx = *stats_array;
+        int index = 0;
+        for (index = 0; index < (int)*output_array_size; index++) {
+            wifi_hal_info_print("%s:%d index:%d Radio_Index:%d num of statistics tx array:%d nss:%d mcs:%d bw:%d flags:%lld bytes:%lld msdus:%lld mpdus:%lld ppdus:%lld retries:%lld attempts:%lld\r\n", __func__, __LINE__, index, radioIndex,
+                   *output_array_size, stats_tx->nss, stats_tx->mcs, stats_tx->bw, stats_tx->flags,
+                   stats_tx->bytes, stats_tx->msdus, stats_tx->mpdus, stats_tx->ppdus, stats_tx->retries, stats_tx->attempts);
+            stats_tx++;
+        }
+    }
+    return ret;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -334,25 +327,24 @@ INT wifi_hal_steering_clientDisconnect( UINT steeringgroupIndex,
                                         wifi_disconnectType_t type,
                                         UINT reason)
 {
-    //wifi_interface_info_t *interface;
+    wifi_interface_info_t *interface;
     wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
-    wifi_hal_dbg_print("%s:%d: \tNOTICE: EMTPY FUNCTION.\n", __func__, __LINE__);
+    wifi_hal_info_print("%s:%d: apIndex:%d steeringgroupIndex:%d type:%d reason:%d\n", __func__, __LINE__, apIndex, steeringgroupIndex, type, reason);
 
-    //interface = get_interface_by_vap_index(apIndex);
+    interface = get_interface_by_vap_index(apIndex);
+    if(!interface) {
+      wifi_hal_error_print("%s:%d:interface for ap index:%d not found\n", __func__, __LINE__, apIndex);
+      return RETURN_ERR;
+    }
 
-    // wifi_sta_remove is statically defined in wifi_hal_nl80211.c
-    //wifi_sta_remove(interface, client_mac, type == DISCONNECT_TYPE_DEAUTH, reason);
-    return 0;
-}
+    if ((type == DISCONNECT_TYPE_DEAUTH) || (type == DISCONNECT_TYPE_DISASSOC)) {
+        ap_sta_disconnect(&interface->u.ap.hapd, NULL, client_mac, reason);
+    } else {
+        wifi_hal_info_print("%s:%d: apIndex:%d unknown event type:%d\n", __func__, __LINE__, apIndex, type);
+        return RETURN_ERR;
+    }
 
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_setBTMRequest( UINT apIndex,
-                            CHAR *peerMac,
-                            wifi_BTMRequest_t *request)
-{
-    wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
-    wifi_hal_dbg_print("%s:%d: \tNOTICE: EMTPY FUNCTION.\n", __func__, __LINE__);
-    return 0;
+    return RETURN_OK;
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -370,17 +362,6 @@ INT wifi_hal_getSSIDName(   INT apIndex,
 
     strcpy(output_string, interface->vap_info.u.bss_info.ssid);
 
-    return 0;
-}
-
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_setRMBeaconRequest(UINT apIndex,
-                                CHAR *peer,
-                                wifi_BeaconRequest_t *in_request,
-                                UCHAR *out_DialogToken)
-{
-    wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
-    wifi_hal_dbg_print("%s:%d: \tNOTICE: EMTPY FUNCTION.\n", __func__, __LINE__);
     return 0;
 }
 
@@ -413,16 +394,6 @@ INT wifi_hal_getAssociationReqIEs(  UINT apIndex,
     memcpy(req_ies, station->assoc_req, station->assoc_req_len);
     *req_ies_len = station->assoc_req_len;
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-    return 0;
-}
-
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_setNeighborReports(UINT apIndex,
-                                UINT numNeighborReports,
-                                wifi_NeighborReport_t *neighborReports)
-{
-    wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
-    wifi_hal_dbg_print("%s:%d: \tNOTICE: EMTPY FUNCTION.\n", __func__, __LINE__);
     return 0;
 }
 
@@ -581,4 +552,3 @@ INT wifi_hal_getApNumDevicesAssociated(INT apIndex, ULONG *output_ulong)
 
     return 0;
 }
-

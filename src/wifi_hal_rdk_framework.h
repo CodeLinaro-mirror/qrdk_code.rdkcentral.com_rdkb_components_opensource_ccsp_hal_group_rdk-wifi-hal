@@ -16,6 +16,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
 */
+
+
 #ifndef _RDK_HAL_FRAMEWORK_H_
 #define _RDK_HAL_FRAMEWORK_H_
 
@@ -55,7 +57,7 @@ struct rtnl_kvr_handle
     __u32           dump;
 };
 
-#define MAX_REGISTERED_CB_NUM   2
+#define MAX_REGISTERED_CB_NUM   4
 #define MAX_DPP_ATTRIBS_SIZE       2048
 #ifndef IFLA_WIRELESS
 #define IFLA_WIRELESS   (IFLA_MASTER + 1)
@@ -202,5 +204,3 @@ INT wifi_chan_event_register(wifi_chan_event_CB_t event_cb);
 int adjust_radio_capability_band(wifi_radio_capabilities_t *cap, unsigned int radio_band);
 
 #endif //_RDK_HAL_FRAMEWORK_H_
-
-

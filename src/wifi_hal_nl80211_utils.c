@@ -16,6 +16,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
 */
+
+
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -938,7 +940,7 @@ BOOL is_wifi_hal_vap_mesh_sta(UINT ap_index)
     return false;
 }
 
-wifi_enum_to_str_map_t wifi_variant_Map[] =
+static const wifi_enum_to_str_map_t wifi_variant_Map[] =
 {
     {WIFI_80211_VARIANT_A,  "a"},
     {WIFI_80211_VARIANT_B,  "b"},
@@ -946,7 +948,35 @@ wifi_enum_to_str_map_t wifi_variant_Map[] =
     {WIFI_80211_VARIANT_N,  "n"},
     {WIFI_80211_VARIANT_AC, "ac"},
     {WIFI_80211_VARIANT_AD, "ad"},
-    {WIFI_80211_VARIANT_AX, "ax"}
+    {WIFI_80211_VARIANT_AX, "ax"},
+    {WIFI_80211_VARIANT_BE, "be"},
+};
+
+static const wifi_enum_to_str_map_t wifi_bandwidth_Map[] =
+{
+    {WIFI_CHANNELBANDWIDTH_20MHZ,    "20MHz" },
+    {WIFI_CHANNELBANDWIDTH_40MHZ,    "40MHz" },
+    {WIFI_CHANNELBANDWIDTH_80MHZ,    "80MHz" },
+    {WIFI_CHANNELBANDWIDTH_160MHZ,   "160MHz" },
+    {WIFI_CHANNELBANDWIDTH_80_80MHZ, "80+80MHz" },
+    {WIFI_CHANNELBANDWIDTH_320MHZ,   "320MHz" },
+};
+
+static const wifi_enum_to_str_map_t wifi_bitrate_Map[] =
+{
+    {WIFI_BITRATE_DEFAULT, "default" },
+    {WIFI_BITRATE_1MBPS,   "1.0"     },
+    {WIFI_BITRATE_2MBPS,   "2.0"     },
+    {WIFI_BITRATE_5_5MBPS, "5.5"     },
+    {WIFI_BITRATE_6MBPS,   "6.0"     },
+    {WIFI_BITRATE_9MBPS,   "9.0"     },
+    {WIFI_BITRATE_11MBPS,  "11.0"    },
+    {WIFI_BITRATE_12MBPS,  "12.0"    },
+    {WIFI_BITRATE_18MBPS,  "18.0"    },
+    {WIFI_BITRATE_24MBPS,  "24.0"    },
+    {WIFI_BITRATE_36MBPS,  "36.0"    },
+    {WIFI_BITRATE_48MBPS,  "48.0"    },
+    {WIFI_BITRATE_54MBPS,  "54.0"    },
 };
 
 int get_interface_name_from_radio_index(uint8_t radio_index, char *interface_name)
@@ -1034,7 +1064,7 @@ wifi_interface_info_t* get_private_vap_interface(wifi_radio_info_t *radio)
 
     while (interface != NULL) {
         vap = &interface->vap_info;
-        if (!strncmp(vap->vap_name, "private_ssid_", strlen("private_ssid_"))) {
+        if (!strncmp(vap->vap_name, "private_ssid_", sizeof("private_ssid_")-1)) {
             return interface;
         }
 
@@ -1169,7 +1199,7 @@ wifi_interface_info_t *get_interface_by_vap_index(unsigned int vap_index)
     wifi_interface_info_t *interface;
     unsigned int i;
 
-    wifi_hal_dbg_print("%s:%d:{ vap_index:[%d] } g_wifi_hal.num_radios:[%d]\r\n",__func__, __LINE__, vap_index, g_wifi_hal.num_radios);
+    // wifi_hal_dbg_print("%s:%d:{ vap_index:[%d] } g_wifi_hal.num_radios:[%d]\r\n",__func__, __LINE__, vap_index, g_wifi_hal.num_radios);
     for (i = 0; i < g_wifi_hal.num_radios; i++) {
 
         radio = &g_wifi_hal.radio_info[i];
@@ -1185,6 +1215,28 @@ wifi_interface_info_t *get_interface_by_vap_index(unsigned int vap_index)
 
     return NULL;
 }
+
+wifi_interface_info_t *get_interface_by_if_index(unsigned int if_index)
+{
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+    unsigned int i;
+
+    for (i = 0; i < g_wifi_hal.num_radios; i++) {
+        radio = &g_wifi_hal.radio_info[i];
+        interface = hash_map_get_first(radio->interface_map);
+
+        while (interface != NULL) {
+            if (interface->index == if_index) {
+                return interface;
+            }
+            interface = hash_map_get_next(radio->interface_map, interface);
+        }
+    }
+
+    return NULL;
+}
+
 
 BOOL get_ie_ext_by_eid(unsigned int eid, unsigned char *buff, unsigned int buff_len, unsigned char **ie_out, unsigned short *ie_out_len)
 {
@@ -2635,4 +2687,264 @@ int create_ecomode_interfaces(void)
     }
     wifi_hal_dbg_print("\n%s:%d: Number of radios %d\n", __func__, __LINE__, g_wifi_hal.num_radios);
     return 0;
+}
+
+int uint_array_set(uint_array_t *array, uint num, const uint values[])
+{
+    int ret = 0;
+    if (array == NULL) return -1;
+
+    if (num == 0)
+        goto cleanup_array;
+
+    /* Reallocate array if needed */
+    if (num != array->num) {
+        free(array->values);
+        array->values = (uint*)malloc(num * sizeof(uint));
+        if (array->values == NULL) {
+            wifi_hal_error_print("%s:%d: memory allocation error!\n", __func__, __LINE__);
+            ret = -1;
+            goto cleanup_array;
+        }
+        array->num = num;
+    }
+
+    /* Copy freq data to the array entry */
+    if (values) {
+        memcpy(array->values, values, num * sizeof(uint));
+    } else {
+        memset(array->values, 0, num * sizeof(uint));
+    }
+    return 0;
+
+cleanup_array:
+    free(array->values);
+    array->values = NULL;
+    array->num = 0;
+    return ret;
+}
+
+int wifi_freq_to_channel(int freq, uint *channel)
+{
+    uint8_t u8_channel;
+    *channel = 0;
+    if (NUM_HOSTAPD_MODES == ieee80211_freq_to_chan(freq, &u8_channel))
+        return RETURN_ERR;
+    *channel = u8_channel;
+    return RETURN_OK;
+}
+
+int wifi_channel_to_freq(const char* country, UCHAR opclass, uint channel, uint *freq)
+{
+    int ifreq = ieee80211_chan_to_freq(country, opclass, channel);
+    *freq = (uint)ifreq;
+    return (ifreq < 0) ? RETURN_ERR : RETURN_OK;
+}
+
+enum nl80211_band wifi_freq_band_to_nl80211_band(wifi_freq_bands_t band)
+{
+    switch (band) {
+        case WIFI_FREQUENCY_2_4_BAND:
+            return NL80211_BAND_2GHZ;
+        case WIFI_FREQUENCY_5_BAND:
+        case WIFI_FREQUENCY_5L_BAND:
+        case WIFI_FREQUENCY_5H_BAND:
+            return NL80211_BAND_5GHZ;
+    #if HOSTAPD_VERSION >= 210
+        case WIFI_FREQUENCY_6_BAND:
+            return NL80211_BAND_6GHZ;
+    #endif
+        default:
+            return NUM_NL80211_BANDS;
+    }
+}
+
+const char* get_chan_dfs_state(struct hostapd_channel_data *chan)
+{
+    switch (chan->flag & HOSTAPD_CHAN_DFS_MASK) {
+        case HOSTAPD_CHAN_DFS_UNKNOWN:
+            return "unknown";
+        case HOSTAPD_CHAN_DFS_USABLE:
+            return "usable";
+        case HOSTAPD_CHAN_DFS_UNAVAILABLE:
+            return "unavailable";
+        case HOSTAPD_CHAN_DFS_AVAILABLE:
+            return "available";
+        default:
+            return "-";
+    }
+}
+
+int get_total_num_of_vaps(void)
+{
+    unsigned char l_index = 0;
+    int total_num_of_vaps = 0;
+    wifi_radio_info_t *radio;
+
+    for (l_index = 0; l_index < g_wifi_hal.num_radios; l_index++) {
+        radio = get_radio_by_rdk_index(l_index);
+        total_num_of_vaps += radio->capab.maxNumberVAPs;
+    }
+
+    return total_num_of_vaps;
+}
+
+/*
+    int wifi_strcpy(char *dest, size_t dest_size, const char *src);
+    lightweight replacement for strcpy_s()
+
+    function checks input parameters for null pointers, buffer size, overlapped regions.
+
+    Returns:
+         0 - success
+        -1 - on any error
+*/
+int wifi_strcpy(char *dest, size_t dest_size, const char *src)
+{
+    size_t srclen;
+
+    if (dest == NULL || src == NULL || dest_size == 0)
+        return -1;
+
+    dest[0] = '\0';
+    srclen = strnlen(src, dest_size);
+    if (srclen >= dest_size)
+        return -1;
+
+    // Check for overlap
+    if ((src >= dest && src < dest + dest_size) ||
+        (dest >= src && dest < src + srclen))
+        return -1;
+
+    memcpy(dest, src, srclen);
+    dest[srclen] = '\0';
+    return 0;
+}
+
+/*
+    int wifi_strcat(char *dest, size_t dest_size, const char *src);
+    lightweight replacement for strcat_s()
+
+    function checks input parameters for null pointers, buffer size, overlapped regions.
+
+    Returns:
+         0 - success
+        -1 - on any error
+*/
+int wifi_strcat(char *dest, size_t dest_size, const char *src)
+{
+    size_t destlen, srclen;
+
+    if (dest == NULL || src == NULL || dest_size == 0)
+        return -1;
+
+    destlen = strnlen(dest, dest_size);
+    srclen = strnlen(src, dest_size);
+
+    if (destlen + srclen >= dest_size)
+        return -1;
+
+    // Check for overlap
+    if ((src >= dest && src < dest + dest_size) ||
+        (dest >= src && dest < src + srclen))
+        return -1;
+
+    memcpy(dest + destlen, src, srclen);
+    dest[destlen + srclen] = '\0';
+    return 0;
+}
+
+/*
+    int wifi_strncpy(char *dest, size_t dest_size, const char *src, size_t count)
+    lightweight replacement for strncpy_s()
+
+    function checks input parameters for null pointers, buffer size, overlapped regions.
+
+    Returns:
+         0 - success
+        -1 - on any error
+*/
+int wifi_strncpy(char *dest, size_t dest_size, const char *src, size_t count)
+{
+    size_t srclen;
+
+    if (dest == NULL || src == NULL || dest_size == 0)
+        return -1;
+
+    dest[0] = '\0';
+    if (count >= dest_size)
+        return -1;
+
+    srclen = strnlen(src, dest_size);
+    count = (srclen < count) ? srclen : count;
+
+    // Check for overlap
+    if ((src >= dest && src < dest + dest_size) ||
+        (dest >= src && dest < src + count))
+        return -1;
+
+    memcpy(dest, src, count);
+    dest[count] = '\0';
+    return 0;
+}
+
+/* Add a new string to the comma-separated list */
+int str_list_append(char *dest, size_t dest_size, const char *src)
+{
+    if (dest_size == 0) return 0;
+    if (dest[0] == '\0') {
+        if (wifi_strcpy(dest, dest_size, src)) return -1;
+    } else {
+        if (wifi_strcat(dest, dest_size, ",")) return -1;
+        if (wifi_strcat(dest, dest_size, src)) return -1;
+    }
+    return 0;
+}
+
+static int wifi_enum_bitmap_to_str(char *dest, size_t dest_size,
+    const wifi_enum_to_str_map_t map[], size_t map_size, const char *prefix,
+    int bitmap)
+{
+    size_t i;
+
+    if ((dest == NULL) || (dest_size == 0)) {
+        wifi_hal_error_print("%s:%d: NULL or zero-size buffer\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    *dest = '\0';
+    for (i = 0; i < map_size; ++i) {
+        if (bitmap & map[i].enum_val) {
+            if (str_list_append(dest, dest_size, prefix))
+                goto fail;
+            if (wifi_strcat(dest, dest_size, map[i].str_val))
+                goto fail;
+        }
+    }
+    return RETURN_OK;
+
+fail:
+    wifi_hal_error_print("%s:%d: cannot to append a new value to the string buffer\n", __func__, __LINE__);
+    return RETURN_ERR;
+}
+
+int wifi_ieee80211Variant_to_str(char *dest, size_t dest_size, wifi_ieee80211Variant_t variant)
+{
+    return wifi_enum_bitmap_to_str(dest, dest_size,
+        wifi_variant_Map, ARRAY_SIZE(wifi_variant_Map),
+        "802.11", (int)variant);
+}
+
+int wifi_channelBandwidth_to_str(char *dest, size_t dest_size, wifi_channelBandwidth_t bandwidth)
+{
+    return wifi_enum_bitmap_to_str(dest, dest_size,
+        wifi_bandwidth_Map, ARRAY_SIZE(wifi_bandwidth_Map),
+        "", (int)bandwidth);
+}
+
+int wifi_bitrate_to_str(char *dest, size_t dest_size, wifi_bitrate_t bitrate)
+{
+    return wifi_enum_bitmap_to_str(dest, dest_size,
+        wifi_bitrate_Map, ARRAY_SIZE(wifi_bitrate_Map),
+        "", (int)bitrate);
 }

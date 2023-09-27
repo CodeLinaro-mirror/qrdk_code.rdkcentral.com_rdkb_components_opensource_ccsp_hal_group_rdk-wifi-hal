@@ -279,7 +279,7 @@ typedef struct hal_ipc_processor_desc {
         // wifi_setBTMRequest
         struct {
             UINT ap_index;
-            CHAR peer_mac[HAL_IPC_MAC_ADDR_SIZE_BYTES];
+            mac_address_t peer_mac;
             wifi_BTMRequest_t request;
         } set_btm_request;
         //----------------------------------------------------------------------
@@ -291,7 +291,7 @@ typedef struct hal_ipc_processor_desc {
         // wifi_setRMBeaconRequest
         struct {
             UINT ap_index;
-            CHAR peer_mac[HAL_IPC_MAC_ADDR_SIZE_BYTES];
+            mac_address_t peer_mac;
             wifi_BeaconRequest_t in_request;
         } set_rm_beacon_request;
         //----------------------------------------------------------------------

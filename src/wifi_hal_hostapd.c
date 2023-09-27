@@ -20,6 +20,8 @@
  * Copyright (c) 2003-2014, Jouni Malinen <j@w1.fi>
  * Licensed under the BSD-3 License
 */
+
+
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -904,6 +906,14 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     else {
          conf->radio_measurements[0] &= ~(WLAN_RRM_CAPS_NEIGHBOR_REPORT);
     }
+
+#ifdef CONFIG_USE_HOSTAP_BTM_PATCH
+    // - these variables initialized by hostapd code
+#else
+    interface->wnm_bss_trans_query_auto_resp = false;  /* optonal: set default value for auto response feature */
+    interface->bss_transition_token = 0;
+#endif
+
     // connected_building_enabled
     if (is_wifi_hal_vap_hotspot_from_interfacename(conf->iface)) {
         conf->connected_building_avp = vap->u.bss_info.connected_building_enabled;
@@ -1866,27 +1876,29 @@ static const u8 * wpa_bss_get_vendor_ie(const u8 *pos, size_t len, u32 vendor_ty
 static int wpa_sm_sta_get_beacon_ie(void *ctx)
 {
     wifi_interface_info_t *interface;
-    wifi_sta_priv_t *sta;
     wifi_bss_info_t *backhaul;
     wifi_bss_info_t *bss;
 
-    interface = (wifi_interface_info_t *)ctx;
-    backhaul = &interface->u.sta.backhaul;
-    sta = &interface->u.sta;
-    bss = hash_map_get_first(sta->scan_info_map);
-
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
 
+    interface = (wifi_interface_info_t *)ctx;
+    backhaul = &interface->u.sta.backhaul;
+
+    pthread_mutex_lock(&interface->scan_info_mutex);
+    bss = hash_map_get_first(interface->scan_info_map);
     while (bss != NULL) {
         if (memcmp(backhaul->bssid, bss->bssid, sizeof(bssid_t)) == 0) {
             if (bss->ie_len > 0) {
-
-		wifi_hal_dbg_print("SET RSN IE\n");
-                return wpa_sm_set_ap_rsn_ie(interface->u.sta.wpa_sm, bss->ie, bss->ie_len);
+                int ret;
+                wifi_hal_dbg_print("SET RSN IE\n");
+                ret = wpa_sm_set_ap_rsn_ie(interface->u.sta.wpa_sm, bss->ie, bss->ie_len);
+                pthread_mutex_unlock(&interface->scan_info_mutex);
+                return ret;
             }
         }
-        bss = hash_map_get_next(sta->scan_info_map, bss);
+        bss = hash_map_get_next(interface->scan_info_map, bss);
     }
+    pthread_mutex_unlock(&interface->scan_info_mutex);
 
     return -1;
 }

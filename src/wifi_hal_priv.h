@@ -16,6 +16,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
 */
+
+
 #ifndef WIFI_HAL_PRIV_H
 #define WIFI_HAL_PRIV_H
 
@@ -62,6 +64,7 @@
 #include "wifi_hal.h"
 #include "wifi_hal_sta.h"
 #include "wifi_hal_rdk_framework.h"
+#include "wifi_hal_wnm_rrm.h"
 #include "collection.h"
 #include "driver.h"
 /*
@@ -193,6 +196,8 @@ extern "C" {
 #define MGMT_FRAME_RESPONSE_STATUS_DENY 1
 #define MAX_APPS 12
 
+#define SSID_MAX_LEN                32
+
 extern const struct wpa_driver_ops g_wpa_driver_nl80211_ops;
 
 typedef struct wifi_enum_to_str_map
@@ -302,7 +307,6 @@ typedef struct {
     unsigned int    assoc_rsp_len;
     unsigned char   eapol_msg[512];
 
-    hash_map_t  *scan_info_map;
     wifi_bss_info_t backhaul;
     bool    connected;
 
@@ -337,7 +341,35 @@ typedef struct {
     mac_address_t mac_addr;
 } acl_map_t;
 
-typedef struct {
+typedef enum scan_state_type_e {
+    WIFI_SCAN_STATE_NONE,
+    WIFI_SCAN_STATE_ERROR,
+    WIFI_SCAN_STATE_STARTED,
+    WIFI_SCAN_STATE_ABORTED,
+} scan_state_type_e;
+
+/* Scan result falg */
+#define WIFI_SCAN_RES_NONE            0x00  // - no scan results
+#define WIFI_SCAN_RES_COLLECTED_API   0x01  // - scan results are available for API call
+#define WIFI_SCAN_RES_COLLECTED_TEST  0x02  // - scan results are available only for test purposes
+#define WIFI_SCAN_RES_COLLECTED       (WIFI_SCAN_RES_COLLECTED_API | WIFI_SCAN_RES_COLLECTED_TEST)
+
+// dynamic array object
+typedef struct uint_array_t {
+    uint num;
+    uint *values;
+} uint_array_t;
+
+// setup dynamic array
+int uint_array_set(uint_array_t *array, uint num, const uint values[]);
+static inline uint uint_array_size(const uint_array_t *array) {
+    return array ? array->num : 0;
+}
+static inline uint* uint_array_values(const uint_array_t *array) {
+    return array ? array->values : NULL;
+}
+
+typedef struct wifi_interface_info_t {
     char name[32];
     char bridge[32];
     unsigned int index;
@@ -379,6 +411,21 @@ typedef struct {
     int spurious_frames_registered;
     hash_map_t  *acl_map;
 
+    /* Scan support */
+    enum scan_state_type_e scan_state;
+    pthread_mutex_t scan_state_mutex;
+    struct uint_array_t scan_filter;
+    hash_map_t *scan_info_map;
+    hash_map_t *scan_info_ap_map[2];
+    pthread_mutex_t scan_info_mutex;
+    pthread_mutex_t scan_info_ap_mutex;
+    uint8_t scan_has_results;
+
+    /* BTM support */
+#ifndef CONFIG_USE_HOSTAP_BTM_PATCH
+    bool wnm_bss_trans_query_auto_resp;
+    u8 bss_transition_token;
+#endif
 } wifi_interface_info_t;
 
 #define MAX_RATES   16
@@ -603,14 +650,27 @@ INT wifi_hal_addApAclDevice(INT apIndex, CHAR *DeviceMacAddress);
 INT wifi_hal_delApAclDevice(INT apIndex, CHAR *DeviceMacAddress);
 #endif
 INT wifi_hal_delApAclDevices(INT apIndex);
-INT wifi_hal_RMBeaconRequestCallbackRegister(unsigned int apIndex, wifi_RMBeaconReport_callback cb_fn);
-INT wifi_hal_BTMQueryRequest_callback_register( UINT apIndex,
-                                                wifi_BTMQueryRequest_callback btmQueryCallback,
-                                                wifi_BTMResponse_callback btmResponseCallback);
 INT wifi_hal_steering_eventRegister(wifi_steering_eventCB_t event_cb);
 INT wifi_hal_setRadioTransmitPower(wifi_radio_index_t radioIndex, uint txpower);
+INT wifi_hal_startNeighborScan(INT apIndex, wifi_neighborScanMode_t scan_mode, INT dwell_time, UINT chan_num, UINT *chan_list);
+INT wifi_hal_getNeighboringWiFiStatus(INT radioIndex, wifi_neighbor_ap2_t **neighbor_ap_array, UINT *output_array_size);
+INT wifi_hal_getNeighboringWiFiStatus_test(INT radioIndex, wifi_neighbor_ap2_t **neighbor_ap_array, UINT *output_array_size);
+INT wifi_hal_setBTMRequest(UINT apIndex, mac_address_t peerMac, wifi_BTMRequest_t *request);
+INT wifi_hal_setRMBeaconRequest(UINT apIndex, mac_address_t peer_mac, wifi_BeaconRequest_t *in_req, UCHAR *out_DialogToken);
+INT wifi_hal_cancelRMBeaconRequest(UINT apIndex, UCHAR dialogToken);
+INT wifi_hal_configNeighborReports(UINT apIndex, bool enable, bool auto_resp);
+INT wifi_hal_setNeighborReports(UINT apIndex, UINT numNeighborReports, wifi_NeighborReport_t *neighborReports);
+void wifi_hal_newApAssociatedDevice_callback_register(wifi_newApAssociatedDevice_callback func);
+void wifi_hal_apDisassociatedDevice_callback_register(wifi_apDisassociatedDevice_callback func);
+void wifi_hal_apDeAuthEvent_callback_register(wifi_apDeAuthEvent_callback func);
+INT wifi_hal_BTMQueryRequest_callback_register(UINT apIndex,
+                                            wifi_BTMQueryRequest_callback btmQueryCallback,
+                                            wifi_BTMResponse_callback btmResponseCallback);
+INT wifi_hal_RMBeaconRequestCallbackRegister(UINT apIndex, wifi_RMBeaconReport_callback beaconReportCallback);
+INT wifi_hal_RMBeaconRequestCallbackUnregister(UINT apIndex, wifi_RMBeaconReport_callback beaconReportCallback);
 wifi_radio_info_t *get_radio_by_index(wifi_radio_index_t index);
 wifi_interface_info_t *get_interface_by_vap_index(unsigned int vap_index);
+wifi_interface_info_t *get_interface_by_if_index(unsigned int if_index);
 BOOL get_ie_by_eid(unsigned int eid, unsigned char *buff, unsigned int buff_len, unsigned char **ie_out, unsigned short *ie_out_len);
 BOOL get_ie_ext_by_eid(unsigned int eid, unsigned char *buff, unsigned int buff_len, unsigned char **ie_out, unsigned short *ie_out_len);
 INT get_coutry_str_from_code(wifi_countrycode_type_t code, char *country);
@@ -644,7 +704,9 @@ int     nl80211_update_interface(wifi_interface_info_t *interface);
 int     nl80211_interface_enable(const char *ifname, bool enable);
 void    nl80211_steering_event(UINT steeringgroupIndex, wifi_steering_event_t *event);
 int     nl80211_connect_sta(wifi_interface_info_t *interface);
-int nl80211_start_scan(wifi_interface_info_t *interface, unsigned int num_freq, unsigned int  *freq_list, unsigned int num_ssid, unsigned int dwell_time, ssid_t *ssid_list);
+int     nl80211_start_scan(wifi_interface_info_t *interface, uint flags,
+        unsigned int num_freq, unsigned int  *freq_list, unsigned int dwell_time,
+        unsigned int num_ssid,  ssid_t *ssid_list);
 int     nl80211_get_scan_results(wifi_interface_info_t *interface);
 int     nl80211_switch_channel(wifi_radio_info_t *radio);
 int     nl80211_tx_control_port(wifi_interface_info_t *interface, const u8 *dest, u16 proto, const u8 *buf, size_t len, int no_encrypt);
@@ -772,6 +834,8 @@ int nl80211_set_regulatory_domain(wifi_countrycode_type_t country_code);
 int platform_get_channel_bandwidth(wifi_radio_index_t index, wifi_channelBandwidth_t *channelWidth);
 int wifi_drv_getApAclDeviceNum(int vap_index, uint *acl_count);
 int platform_get_acl_num(int vap_index, uint *acl_hal_count);
+
+int get_total_num_of_vaps(void);
 #ifdef __cplusplus
 }
 #endif
@@ -820,6 +884,12 @@ extern int platform_get_vendor_oui(char* vendor_oui, int vendor_oui_len);
 extern int platform_set_neighbor_report(uint apIndex, uint add, mac_address_t mac);
 extern int platform_get_radio_phytemperature(wifi_radio_index_t index, wifi_radioTemperature_t *radioPhyTemperature);
 
+#ifdef CMXB7_PORT
+extern int platform_get_vap_measurements(void *priv, struct intel_vendor_vap_info *vap_info);
+extern int platform_get_radio_info(void *priv, struct intel_vendor_radio_info *radio_info);
+extern int platform_get_sta_measurements(void *priv, const u8 *sta_addr, struct intel_vendor_sta_info *sta_info);
+#endif
+
 platform_pre_init_t     	get_platform_pre_init_fn();
 platform_post_init_t    	get_platform_post_init_fn();
 platform_keypassphrase_default_t     get_platform_keypassphrase_default_fn();
@@ -845,4 +915,53 @@ platform_get_radio_phytemperature_t get_platform_get_radio_phytemperature_fn();
 
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);
+
+
+typedef unsigned long bitmap_type;
+#define BITS_PER_ULONG (sizeof(bitmap_type) * 8)
+
+/* bitmap for 256 bits */
+typedef bitmap_type u8_bitmap[256 / BITS_PER_ULONG];
+
+static inline u8 get_bit_u8(u8_bitmap bits, u8 bit)
+{
+    bitmap_type *word = &bits[bit / BITS_PER_ULONG];
+    return !!((*word) & (1 << (bit % BITS_PER_ULONG)));
+}
+
+static inline void set_bit_u8(u8_bitmap bits, u8 bit)
+{
+    bitmap_type *word = &bits[bit / BITS_PER_ULONG];
+    (*word) |= 1 << (bit % BITS_PER_ULONG);
+}
+
+static inline void reset_bit_u8(u8_bitmap bits, u8 bit)
+{
+    bitmap_type *word = &bits[bit / BITS_PER_ULONG];
+    (*word) &= ~(1 << (bit % BITS_PER_ULONG));
+}
+
+static inline void clear_bits(u8_bitmap *bits)
+{
+    memset(bits, 0, sizeof(u8_bitmap));
+}
+
+extern u8_bitmap g_DialogToken[MAX_AP_INDEX];
+
+int wifi_freq_to_channel(int freq, uint *channel);
+int wifi_channel_to_freq(const char* country, UCHAR opclass, uint channel, uint *freq);
+enum nl80211_band wifi_freq_band_to_nl80211_band(wifi_freq_bands_t band);
+const char* get_chan_dfs_state(struct hostapd_channel_data *chan);
+
+static inline size_t wifi_strnlen(const char *src, size_t maxlen) {
+    return (src == NULL) ? 0 : strnlen(src, maxlen);
+}
+int wifi_strcpy(char *dest, size_t dest_size, const char *src);
+int wifi_strcat(char *dest, size_t dest_size, const char *src);
+int wifi_strncpy(char *dest, size_t dest_size, const char *src, size_t count);
+int str_list_append(char *dest, size_t dest_size, const char *src);
+int wifi_ieee80211Variant_to_str(char *dest, size_t dest_size, wifi_ieee80211Variant_t variant);
+int wifi_channelBandwidth_to_str(char *dest, size_t dest_size, wifi_channelBandwidth_t bandwidth);
+int wifi_bitrate_to_str(char *dest, size_t dest_size, wifi_bitrate_t bitrate);
+
 #endif // WIFI_HAL_PRIV_H

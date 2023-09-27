@@ -16,6 +16,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
 */
+
+
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -315,17 +317,36 @@ static void nl80211_new_scan_results_event(wifi_interface_info_t *interface, str
     int rem;
     struct nlattr *nl;
 
-    wifi_hal_dbg_print("%s:%d:Enter for interface:%s\n", __func__, __LINE__, interface->name);
+    wifi_hal_dbg_print("%s:%d: [SCAN] new scan results for interface '%s'\n", __func__, __LINE__, interface->name);
     
     if (tb[NL80211_ATTR_SCAN_SSIDS]) {
         nla_for_each_nested(nl, tb[NL80211_ATTR_SCAN_SSIDS], rem) {
             ;//wifi_hal_dbg_print("%s:%d: Scan probed for SSID '%s'", __func__, __LINE__, nla_data(nl));
         }
     } else {
-        wifi_hal_info_print("%s:%d:attribute scan_ssids not present\n", __func__, __LINE__);
+        wifi_hal_info_print("%s:%d: [SCAN] attribute scan_ssids not present\n", __func__, __LINE__);
     }
 
     nl80211_get_scan_results(interface);
+}
+
+static void nl80211_new_trigger_scan_event(wifi_interface_info_t *interface, struct nlattr **tb)
+{
+    wifi_hal_dbg_print("%s:%d: [SCAN] scan started for interface '%s'\n", __func__, __LINE__, interface->name);
+}
+
+static void nl80211_new_scan_aborted_event(wifi_interface_info_t *interface, struct nlattr **tb)
+{
+    wifi_hal_dbg_print("%s:%d: [SCAN] scan aborted for interface '%s'\n", __func__, __LINE__, interface->name);
+
+    pthread_mutex_lock(&interface->scan_state_mutex);
+    if (interface->scan_state != WIFI_SCAN_STATE_STARTED) {
+        pthread_mutex_unlock(&interface->scan_state_mutex);
+        wifi_hal_dbg_print("%s:%d: [SCAN] received scan abort for scan not triggered by us\n", __func__, __LINE__);
+        return;
+    }
+    interface->scan_state = WIFI_SCAN_STATE_ABORTED;
+    pthread_mutex_unlock(&interface->scan_state_mutex);
 }
 
 void send_sta_connection_status_to_cb(unsigned char *mac, unsigned int vap_index, wifi_connection_status_t conn_status)
@@ -992,6 +1013,14 @@ static void do_process_drv_event(wifi_interface_info_t *interface, int cmd, stru
         nl80211_new_scan_results_event(interface, tb);
         break;
 
+    case NL80211_CMD_TRIGGER_SCAN:
+        nl80211_new_trigger_scan_event(interface, tb);
+        break;
+
+    case NL80211_CMD_SCAN_ABORTED:
+        nl80211_new_scan_aborted_event(interface, tb);
+        break;
+
     case NL80211_CMD_CONNECT:
         nl80211_connect_event(interface, tb);
         break;
@@ -1047,6 +1076,18 @@ int process_global_nl80211_event(struct nl_msg *msg, void *arg)
     //wifi_hal_dbg_print("%s:%d:event %d for interface (ifindex %d wdev 0x%llx wiphy %d)\n",
                 //__func__, __LINE__, gnlh->cmd,
                 //ifidx, (long long unsigned int) wdev_id, wiphy_idx_rx);
+
+    if (gnlh->cmd == NL80211_CMD_NEW_SCAN_RESULTS ||
+        gnlh->cmd == NL80211_CMD_TRIGGER_SCAN ||
+        gnlh->cmd == NL80211_CMD_SCAN_ABORTED)
+    {
+        /* Special case for SCAN events - don't drop these event even if the interface is not fully configured */
+        interface = get_interface_by_if_index(ifidx);
+        if (interface) {
+            do_process_drv_event(interface, gnlh->cmd, tb);
+            return NL_SKIP;
+        }
+    }
 
     for (i = 0; i < priv->num_radios; i++) {
         radio = &priv->radio_info[i];

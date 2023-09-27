@@ -1,3 +1,4 @@
+
 #ifndef HAL_IPC_WRAPPERS_H
 #define HAL_IPC_WRAPPERS_H
 
@@ -19,19 +20,6 @@ INT wifi_hal_getApAssociatedDeviceStats(INT apIndex,
 INT wifi_hal_getRadioChannelStats(INT radioIndex,
                                   wifi_channelStats_t *input_output_channelStats_array,
                                   INT array_size);
-
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_startNeighborScan( INT apIndex,
-                                wifi_neighborScanMode_t scan_mode,
-                                INT dwell_time,
-                                UINT chan_num,
-                                UINT *chan_list);
-
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_getNeighboringWiFiStatus(  INT radioIndex,
-                                        wifi_neighbor_ap2_t **neighbor_ap_array,
-                                        UINT *output_array_size);
-
 
 //--------------------------------------------------------------------------------------------------
 INT wifi_hal_getSSIDTrafficStats2(  INT ssidIndex,
@@ -116,20 +104,9 @@ INT wifi_hal_steering_clientDisconnect( UINT steeringgroupIndex,
                                         UINT reason);
 
 //--------------------------------------------------------------------------------------------------
-INT wifi_hal_setBTMRequest( UINT apIndex,
-                            CHAR *peerMac,
-                            wifi_BTMRequest_t *request);
-
-//--------------------------------------------------------------------------------------------------
 INT wifi_hal_getSSIDName(   INT apIndex,
                             CHAR *output_string);
 
-
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_setRMBeaconRequest(UINT apIndex,
-                                CHAR *peer,
-                                wifi_BeaconRequest_t *in_request,
-                                UCHAR *out_DialogToken);
 
 //--------------------------------------------------------------------------------------------------
 INT wifi_hal_getAssociationReqIEs(  UINT apIndex,
@@ -137,12 +114,6 @@ INT wifi_hal_getAssociationReqIEs(  UINT apIndex,
                                     CHAR *req_ies,
                                     UINT req_ies_size,
                                     UINT *req_ies_len);
-
-//--------------------------------------------------------------------------------------------------
-INT wifi_hal_setNeighborReports(UINT apIndex,
-                                UINT numNeighborReports,
-                                wifi_NeighborReport_t *neighborReports);
-
 
 //--------------------------------------------------------------------------------------------------
 INT wifi_hal_getRadioCountryCode(   INT radioIndex,

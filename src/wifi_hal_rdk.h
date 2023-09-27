@@ -17,6 +17,7 @@
  * limitations under the License.
 */
 
+
 #ifndef _WIFI_HAL_RDK_H_
 #define _WIFI_HAL_RDK_H_
 
@@ -278,6 +279,9 @@ typedef enum
     wifi_action_frame_type_radio_msmt,
     wifi_action_frame_type_fast_bss,
     wifi_action_frame_type_ht,
+    wifi_action_frame_sa_query,
+    wifi_action_frame_protected_dial,
+    wifi_action_frame_wnm,
 } wifi_action_frame_type_t;
 
 typedef enum

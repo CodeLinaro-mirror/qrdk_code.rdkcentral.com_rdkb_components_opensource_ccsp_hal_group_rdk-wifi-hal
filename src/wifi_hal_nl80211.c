@@ -24,6 +24,7 @@
  * Copyright (c) 2009-2010, Atheros Communications
  * Licensed under the BSD-3 License
 */
+
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -462,6 +463,8 @@ void create_connect_steering_event(wifi_interface_info_t *interface, wifi_steeri
     int has_vht = 0, has_ht = 0, has_he = 0;
 
     const struct element *elem;
+    unsigned short fc, stype;
+    unsigned char *l_variable = NULL;
 
     radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
 
@@ -473,13 +476,26 @@ void create_connect_steering_event(wifi_interface_info_t *interface, wifi_steeri
 
     steering_event->datarateInfo.maxChwidth = 20;
 
-    for_each_element(elem, (unsigned char *)(mgmt->u.assoc_req.variable), len - 4) {
+    fc = le_to_host16(mgmt->frame_control);
+    stype = WLAN_FC_GET_STYPE(fc);
+    wifi_hal_info_print("%s:%d: mgmt frame stype:%d\n", __func__, __LINE__, stype);
+    if (stype == WLAN_FC_STYPE_REASSOC_REQ) {
+        l_variable = (unsigned char *)mgmt->u.reassoc_req.variable;
+    } else {
+        l_variable = (unsigned char *)mgmt->u.assoc_req.variable;
+    }
+
+    for_each_element(elem, (unsigned char *)(l_variable), len - 4) {
         switch (elem->id) {
         case WLAN_EID_EXT_CAPAB:
             parse_btm_supported(steering_event, le32toh(*(uint32_t *)elem->data));
             break;
         case WLAN_EID_RRM_ENABLED_CAPABILITIES:
             parse_rrm_supported(steering_event, elem->data[0], elem->data[1], elem->data[4]);
+            if (elem->data[0] || elem->data[1] ||
+                elem->data[2] || elem->data[3] || elem->data[4]) {
+                steering_event->isRRMSupported = 1;
+            }
             break;
         case WLAN_EID_HT_CAP:
             parse_ht_cap(steering_event, le16toh(*(uint16_t *)elem->data), le32toh(*(uint32_t *)&elem->data[3]));
@@ -498,7 +514,7 @@ void create_connect_steering_event(wifi_interface_info_t *interface, wifi_steeri
     }
 
     /* HE */
-    if (get_ie_ext_by_eid(WLAN_EID_EXT_HE_CAPABILITIES, (unsigned char *)(mgmt->u.assoc_req.variable), len - 4,
+    if (get_ie_ext_by_eid(WLAN_EID_EXT_HE_CAPABILITIES, (unsigned char *)(l_variable), len - 4,
         (unsigned char **)&he_cap_tlv, &he_cap_len) == true) {
         u8 mcs_nss_size;
 
@@ -649,6 +665,32 @@ static void remove_station_from_other_interfaces(wifi_interface_info_t *interfac
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 }
 
+bool is_sta_in_blocked_state(wifi_interface_info_t *interface, mac_address_t sta_mac)
+{
+    wifi_vap_info_t *l_vap_info;
+    acl_map_t *l_acl_map = NULL;
+    mac_addr_str_t sta_mac_str;
+    char *key = NULL;
+
+    memset(sta_mac_str, 0, sizeof(sta_mac_str));
+
+    l_vap_info = &interface->vap_info;
+
+    if (l_vap_info->u.bss_info.mac_filter_enable == TRUE) {
+        if (l_vap_info->u.bss_info.mac_filter_mode == wifi_mac_filter_mode_white_list) {
+            key = to_mac_str(sta_mac, sta_mac_str);
+            l_acl_map = hash_map_get(interface->acl_map, key);
+
+            if (l_acl_map != NULL) {
+                wifi_hal_dbg_print("%s:%d: MAC %s entry present in acl list\n", __func__, __LINE__, key);
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 int process_mgmt_frame(struct nl_msg *msg, void *arg)
 {
     wifi_interface_info_t *interface;
@@ -671,6 +713,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
     struct sta_info *station = NULL;
     wifi_frame_t mgmt_frame;
     int sig_dbm = -100;
+    bool forward_frame = true;
 #if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(TCHCBRV2_PORT))
     int phy_rate = 60;
 #endif
@@ -780,8 +823,8 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
             create_connect_steering_event(interface, &connect_steering_event, mgmt, len);
 
             fill_steering_event_general(&steering_evt, WIFI_STEERING_EVENT_CLIENT_CONNECT, vap);
-            memcpy(steering_evt.data.connect.client_mac, sta, sizeof(mac_address_t));
             steering_evt.data.connect = connect_steering_event;
+            memcpy(steering_evt.data.connect.client_mac, sta, sizeof(mac_address_t));
 
 
             wifi_hal_dbg_print("%s:%d: Send Client Connect steering event\n", __func__, __LINE__);
@@ -810,10 +853,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
             is_probe_req_to_our_ssid(mgmt, len, interface)) {
             fill_steering_event_general(&steering_evt, WIFI_STEERING_EVENT_PROBE_REQ, vap);
             memcpy(steering_evt.data.probeReq.client_mac, sta, sizeof(mac_address_t));
-            steering_evt.data.probeReq.rssi = sig_dbm;
+            steering_evt.data.probeReq.rssi = (sig_dbm > -90) ? (sig_dbm + 90) : 0;
             steering_evt.data.probeReq.broadcast = !!memcmp(mgmt->da, bmac, sizeof(mac_address_t));
-            //XXX get from ACL?
-            steering_evt.data.probeReq.blocked = 0;
+            steering_evt.data.probeReq.blocked = is_sta_in_blocked_state(interface, sta);
 
             wifi_hal_dbg_print("%s:%d: Send Probe Req steering event\n", __func__, __LINE__);
 
@@ -828,6 +870,19 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
 
         wifi_hal_dbg_print("%s:%d: Received action frame from: %s, category %d\n", __func__, __LINE__,
                            to_mac_str(sta, sta_mac_str), cat);
+
+        switch (cat) {
+        case wifi_action_frame_wnm:
+            // - don't handle frame by calling wpa_supplicant_event() if action frame was already handled:
+            forward_frame = (WIFI_HAL_UNSUPPORTED == handle_wnm_action_frame(interface, sta, mgmt, len));
+            break;
+        case wifi_action_frame_type_radio_msmt:
+            // - don't handle frame by calling wpa_supplicant_event() if action frame was already handled:
+            forward_frame = (WIFI_HAL_UNSUPPORTED == handle_rrm_action_frame(interface, sta, mgmt, len, sig_dbm));
+            break;
+        default:
+            break;
+        }
         break;
 
     case WLAN_FC_STYPE_DISASSOC:
@@ -856,6 +911,18 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
                     callbacks->disassoc_cb[i](vap->vap_index, to_mac_str(sta, sta_mac_str), reason);
                 }
             }
+        }
+
+        if (callbacks->steering_event_callback != 0) {
+            fill_steering_event_general(&steering_evt, WIFI_STEERING_EVENT_CLIENT_DISCONNECT, vap);
+            memcpy(steering_evt.data.disconnect.client_mac, sta, sizeof(mac_address_t));
+            steering_evt.data.disconnect.reason = reason;
+            steering_evt.data.disconnect.source = DISCONNECT_SOURCE_REMOTE;
+            steering_evt.data.disconnect.type = DISCONNECT_TYPE_DISASSOC;
+
+            wifi_hal_dbg_print("%s:%d: Send Client Disassoc steering event\n", __func__, __LINE__);
+
+            callbacks->steering_event_callback(0, &steering_evt);
         }
 
         break;
@@ -949,7 +1016,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
     }
 
     //mgmt_frame_received_callback(vap->vap_index, sta, mgmt, len, mgmt_type, dir);
-    {
+
+    /* if frame wasn't completely handled by this function, call the hostapd code */
+    if (forward_frame) {
         union wpa_event_data event;
 
         os_memset(&event, 0, sizeof(event));
@@ -3703,6 +3772,22 @@ static int interface_set_mtu(wifi_interface_info_t *interface, int mtu)
     return 0;
 }
 
+void interface_free(wifi_interface_info_t *interface)
+{
+    if (!interface) return;
+
+    uint_array_set(&interface->scan_filter, 0, NULL);
+    hash_map_destroy(interface->scan_info_map);
+    hash_map_destroy(interface->scan_info_ap_map[0]);
+    hash_map_destroy(interface->scan_info_ap_map[1]);
+    pthread_mutex_destroy(&interface->scan_info_mutex);
+    pthread_mutex_destroy(&interface->scan_info_ap_mutex);
+    pthread_mutex_destroy(&interface->scan_state_mutex);
+
+    // WARN!! What about others allocated structures inside the 'interface'? Is it memory leak?
+    free(interface);
+}
+
 static int interface_info_handler(struct nl_msg *msg, void *arg)
 {
     //unsigned int radio_index;
@@ -3757,7 +3842,7 @@ static int interface_info_handler(struct nl_msg *msg, void *arg)
 
             if (set_interface_properties(nla_get_u32(tb[NL80211_ATTR_WIPHY]), interface) != 0) {
                 wifi_hal_info_print("%s:%d: Could not map interface name to index:%d\n", __func__, __LINE__, nla_get_u32(tb[NL80211_ATTR_WIPHY]));
-                free(interface);
+                interface_free(interface);
                 return NL_SKIP;
             }
 
@@ -3767,6 +3852,19 @@ static int interface_info_handler(struct nl_msg *msg, void *arg)
                     interface->mac[0], interface->mac[1], interface->mac[2],
                     interface->mac[3], interface->mac[4], interface->mac[5],
                     vap->vap_index, vap->vap_name);
+
+            if (interface->scan_info_map == NULL) {
+                interface->scan_info_map = hash_map_create();
+                pthread_mutex_init(&interface->scan_info_mutex, NULL);
+            }
+            if (interface->scan_info_ap_map[0] == NULL) {
+                interface->scan_info_ap_map[0] = hash_map_create();
+                interface->scan_info_ap_map[1] = hash_map_create();
+                pthread_mutex_init(&interface->scan_info_ap_mutex, NULL);
+                pthread_mutex_init(&interface->scan_state_mutex, NULL);
+                interface->scan_has_results = WIFI_SCAN_RES_NONE;
+                interface->scan_state = WIFI_SCAN_STATE_NONE;
+            }
 
             hash_map_put(radio->interface_map, strdup(interface->name), interface);
 
@@ -3968,8 +4066,8 @@ static int get_sta_handler(struct nl_msg *msg, void *arg)
             (struct ieee80211_mgmt *)station->assoc_req, station->assoc_req_len);
 
         fill_steering_event_general(&steering_evt, WIFI_STEERING_EVENT_CLIENT_CONNECT, vap);
-        memcpy(steering_evt.data.connect.client_mac, sta_mac, sizeof(mac_address_t));
         steering_evt.data.connect = connect_steering_event;
+        memcpy(steering_evt.data.connect.client_mac, sta_mac, sizeof(mac_address_t));
 
         wifi_hal_dbg_print("%s:%d: Send Client Connect steering event\n", __func__, __LINE__);
 
@@ -5095,14 +5193,18 @@ int nl80211_create_interfaces(wifi_radio_info_t *radio, wifi_vap_info_map_t *map
     return 0;
 }
 
-int scan_results_handler(struct nl_msg *msg, void *arg)
+static int scan_results_handler(struct nl_msg *msg, void *arg)
 {
-    unsigned int count;
+    uint count = 0;
+    uint desired_scanned_ssid_pos = 0;
+    uint ssid_found_count = 0;
+
     wifi_bss_info_t *bss, *scan_info;
-    wifi_sta_priv_t *sta;
     wifi_device_callbacks_t *callbacks;
     wifi_finish_data_t *finish_data = (wifi_finish_data_t *)arg;
     wifi_interface_info_t   *interface = (wifi_interface_info_t *)finish_data->arg;
+
+    wifi_hal_dbg_print("%s:%d: [SCAN] ENTER\n", __func__, __LINE__);
 
     *finish_data->err = 0;
 
@@ -5113,70 +5215,135 @@ int scan_results_handler(struct nl_msg *msg, void *arg)
     }
 
     if (callbacks->scan_result_callback == NULL) {
-        wifi_hal_error_print("%s:%d: Scan results call back not registered\n", __func__, __LINE__);
+        wifi_hal_error_print("%s:%d: [SCAN] Scan results call back not registered\n", __func__, __LINE__);
         return NL_SKIP;
     }
 
-    sta = &interface->u.sta;
-    count = hash_map_count(sta->scan_info_map);
+    pthread_mutex_lock(&interface->scan_info_mutex);
+    count = hash_map_count(interface->scan_info_map);
     if (count == 0) {
-        wifi_hal_error_print("%s:%d: No Scan results...\n", __func__, __LINE__);
+        pthread_mutex_unlock(&interface->scan_info_mutex);
+        wifi_hal_error_print("%s:%d: [SCAN] No Scan results...\n", __func__, __LINE__);
         bss = NULL;
         callbacks->scan_result_callback(interface->vap_info.radio_index, &bss, &count);
         return NL_SKIP;
     }
-    bss = malloc(count*sizeof(wifi_bss_info_t));
 
-    int desired_scanned_ssid_pos = 0;
-    int ssid_found_count = 0;
-
-    scan_info = hash_map_get_first(sta->scan_info_map);
-    while (scan_info != NULL) {
-        if (strcmp(scan_info->ssid, interface->vap_info.u.sta_info.ssid) == 0){
-            memcpy(&bss[desired_scanned_ssid_pos], scan_info, sizeof(wifi_bss_info_t));
-            scan_info = hash_map_get_next(sta->scan_info_map, scan_info);
-
-            ssid_found_count++;
-            desired_scanned_ssid_pos++;
-            continue;
-        }
-
-        scan_info = hash_map_get_next(sta->scan_info_map, scan_info);
+    bss = calloc(count, sizeof(wifi_bss_info_t));
+    if (!bss) {
+        pthread_mutex_unlock(&interface->scan_info_mutex);
+        wifi_hal_error_print("%s:%d: [SCAN] memory allocation error!\n", __func__, __LINE__);
+        return NL_SKIP;
     }
 
-    count = ssid_found_count;
+    if (interface->vap_info.vap_mode == wifi_vap_mode_sta) {
+        // STA mode: filter result
+        scan_info = hash_map_get_first(interface->scan_info_map);
+        while (scan_info != NULL) {
+            if (strcmp(scan_info->ssid, interface->vap_info.u.sta_info.ssid) == 0){
+                bss[desired_scanned_ssid_pos] = *scan_info;
+                ssid_found_count++;
+                desired_scanned_ssid_pos++;
+            }
+            scan_info = hash_map_get_next(interface->scan_info_map, scan_info);
+        }
+        pthread_mutex_unlock(&interface->scan_info_mutex);
+        wifi_hal_dbg_print("%s:%d: [SCAN] scan found %u results with ssid:%s\n", __func__, __LINE__, ssid_found_count, interface->vap_info.u.sta_info.ssid);
+    }
+    else {
+        // AP mode: copy all
+        unsigned total_ap_count;
+        scan_info = hash_map_get_first(interface->scan_info_map);
+        while (scan_info != NULL) {
+            // wifi_hal_dbg_print("%s:%d: [SCAN] ssid:%s, freq->%d\n", scan_info->ssid, scan_info->freq, __func__, __LINE__);
+            bss[desired_scanned_ssid_pos] = *scan_info;
+            ssid_found_count++;
+            desired_scanned_ssid_pos++;
+            scan_info = hash_map_get_next(interface->scan_info_map, scan_info);
+        }
+        pthread_mutex_unlock(&interface->scan_info_mutex);
 
-    wifi_hal_dbg_print("%s:%d: scan found %d results with ssid:%s\n", __func__, __LINE__, count, interface->vap_info.u.sta_info.ssid);
+        pthread_mutex_lock(&interface->scan_info_ap_mutex);
+        total_ap_count = hash_map_count(interface->scan_info_ap_map[0]);
+        pthread_mutex_unlock(&interface->scan_info_ap_mutex);
+        wifi_hal_dbg_print("%s:%d: [SCAN] scan found %u (w/o hidden SSID's)\n", __func__, __LINE__, ssid_found_count);
+        wifi_hal_dbg_print("%s:%d: [SCAN] scan found %u (total)\n", __func__, __LINE__, total_ap_count);
+    }
 
-    callbacks->scan_result_callback(interface->vap_info.radio_index, &bss, &count);
+    if (ssid_found_count < count) {
+        wifi_bss_info_t* new_bss = realloc(bss, ssid_found_count * sizeof(wifi_bss_info_t));
+        if (!new_bss) {
+            // - error, but not critical, original array still is valid
+            wifi_hal_error_print("%s:%d: [SCAN] memory re-allocation error!\n", __func__, __LINE__);
+        }
+        else
+            bss = new_bss;
+    }
+
+    // It is assumed that "bss" has to be released by callback function:
+    callbacks->scan_result_callback(interface->vap_info.radio_index, &bss, &ssid_found_count);
 
     return NL_SKIP;
-
 }
 
 int nl80211_get_scan_results(wifi_interface_info_t *interface)
 {
     struct nl_msg *msg;
     int ret;
-    wifi_finish_data_t scan_results_data;
+    wifi_finish_data_t scan_results_data = {};
+    enum scan_state_type_e scan_state;
 
-    wifi_hal_dbg_print("%s:%d: Getting scan results\n", __func__, __LINE__);
+    wifi_hal_dbg_print("%s:%d: [SCAN] scan results available for interface '%s'\n", __func__, __LINE__, interface->name);
 
-    if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, NLM_F_DUMP, NL80211_CMD_GET_SCAN)) == NULL) {
-        return -1;
+    pthread_mutex_lock(&interface->scan_state_mutex);
+    scan_state = interface->scan_state;
+    pthread_mutex_unlock(&interface->scan_state_mutex);
+    if (scan_state != WIFI_SCAN_STATE_STARTED) {
+        wifi_hal_dbg_print("%s:%d: [SCAN] received scan results ready not started by us\n", __func__, __LINE__);
+    }
+
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, NLM_F_DUMP, NL80211_CMD_GET_SCAN);
+    if (msg == NULL) {
+        pthread_mutex_lock(&interface->scan_state_mutex);
+        interface->scan_state = WIFI_SCAN_STATE_ERROR;
+        pthread_mutex_unlock(&interface->scan_state_mutex);
+        wifi_hal_error_print("%s:%d: [SCAN] nl80211_drv_cmd_msg() returned ERROR ==> Abort!\n", __func__, __LINE__);
+        return RETURN_ERR;
     }
 
     scan_results_data.arg = interface;
 
     ret = send_and_recv(msg, scan_info_handler, interface, scan_results_handler, &scan_results_data);
-    if (ret == 0) {
-        return 0;
+    if (ret) {
+        pthread_mutex_lock(&interface->scan_state_mutex);
+        interface->scan_state = WIFI_SCAN_STATE_ERROR;
+        pthread_mutex_unlock(&interface->scan_state_mutex);
+        wifi_hal_error_print("%s:%d: [SCAN] Scan command failed: ret=%d (%s)\n", __func__, __LINE__, ret, strerror(-ret));
+        return RETURN_ERR;
     }
 
-    wifi_hal_error_print("%s:%d: Scan command failed: ret=%d (%s)\n", __func__, __LINE__,
-                            ret, strerror(-ret));
+    pthread_mutex_lock(&interface->scan_state_mutex);
+    {
+        pthread_mutex_lock(&interface->scan_info_ap_mutex);
+        {
+            hash_map_t *tmp;
+            // - cleanup old result data (they are not needed anymore)
+            hash_map_cleanup(interface->scan_info_ap_map[1]);
+            // - exchange scan data and result data
+            tmp = interface->scan_info_ap_map[0];
+            interface->scan_info_ap_map[0] = interface->scan_info_ap_map[1];
+            interface->scan_info_ap_map[1] = tmp;
+        }
+        pthread_mutex_unlock(&interface->scan_info_ap_mutex);
 
-    return -1;
+        // - raise a flag indicating that the new result data are available
+        interface->scan_has_results = WIFI_SCAN_RES_COLLECTED;
+        interface->scan_state = WIFI_SCAN_STATE_NONE;
+    }
+    pthread_mutex_unlock(&interface->scan_state_mutex);
+
+    wifi_hal_dbg_print("%s:%d: [SCAN] scan results collected\n", __func__, __LINE__);
+    return RETURN_OK;
 }
 
 int nl80211_disconnect_sta(wifi_interface_info_t *interface)
@@ -5446,12 +5613,18 @@ int nl80211_get_channel_bw_conn(wifi_interface_info_t *interface)
 
 }
 
-int nl80211_start_scan(wifi_interface_info_t *interface, unsigned int num_freq, unsigned int  *freq_list, unsigned int num_ssid, unsigned int dwell_time, ssid_t *ssid_list)
+// convert time in ms to TUs ( 1 TU == 1024 us == 1.024 ms )
+static inline uint ms_to_TU(uint ms)
+{
+    return  ((ms * 1000) + 1023) / 1024;
+}
+
+int nl80211_start_scan(wifi_interface_info_t *interface, uint flags,
+        unsigned int num_freq, unsigned int  *freq_list, unsigned int dwell_time,
+        unsigned int num_ssid, ssid_t *ssid_list)
 {
     struct nl_msg *msg;
-    struct nlattr *ssids;
     int ret;
-    struct nlattr *freqs;
     unsigned int i;
 
     if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_TRIGGER_SCAN)) == NULL) {
@@ -5460,28 +5633,67 @@ int nl80211_start_scan(wifi_interface_info_t *interface, unsigned int num_freq, 
 
     //nla_put_u32(msg, NL80211_ATTR_SCHED_SCAN_INTERVAL, scan_params->period);
 
-    nla_put_u16(msg, NL80211_ATTR_MEASUREMENT_DURATION, dwell_time);
+    // - NL80211_ATTR_MEASUREMENT_DURATION is specified in TUs, not in ms:
+    nla_put_u16(msg, NL80211_ATTR_MEASUREMENT_DURATION, ms_to_TU(dwell_time));
     if (dwell_time > 0) {
         nla_put_flag(msg, NL80211_ATTR_MEASUREMENT_DURATION_MANDATORY);
     }
-    ssids = nla_nest_start(msg, NL80211_ATTR_SCAN_SSIDS);
-    nla_put(msg, 1, strlen(ssid_list[0]), ssid_list[0]);
-    nla_nest_end(msg, ssids);
 
-    freqs = nla_nest_start(msg, NL80211_ATTR_SCAN_FREQUENCIES);
-    for (i = 0; i < num_freq; i++) {
-        nla_put_u32(msg, i + 1, freq_list[i]);
+    /* Handle SSID's */
+    if (num_ssid && ssid_list) {
+        struct nlattr *ssids = nla_nest_start(msg, NL80211_ATTR_SCAN_SSIDS);
+        if (ssids == NULL) {
+            wifi_hal_error_print("%s:%d: [SCAN] nl message build failure (ssid's)\n", __func__, __LINE__);
+            goto failure;
+        }
+
+        for (i = 0; i < num_ssid; i++) {
+            wifi_hal_dbg_print("%s:%d: [SCAN] Added scan ssid '%s'\n", __func__, __LINE__, ssid_list[i]);
+            if (nla_put(msg, i + 1, wifi_strnlen(ssid_list[i], SSID_MAX_LEN), ssid_list[i])) {
+                wifi_hal_error_print("%s:%d: [SCAN] nl message build failure (ssid's)\n", __func__, __LINE__);
+                goto failure;
+            }
+        }
+        nla_nest_end(msg, ssids);
     }
-    nla_nest_end(msg, freqs);
+    /* Handle Frequencies */
+    if (num_freq && freq_list) {
+        struct nlattr *freqs = nla_nest_start(msg, NL80211_ATTR_SCAN_FREQUENCIES);
+        if (freqs == NULL) {
+            wifi_hal_error_print("%s:%d: [SCAN] nl message build failure (freq's)\n", __func__, __LINE__);
+            goto failure;
+        }
+        for (i = 0; i < num_freq; i++) {
+            if (0 == freq_list[i]) // <-- break the loop if freq is 0
+                break;
+            wifi_hal_dbg_print("%s:%d: [SCAN] Added scan frequency %u MHz\n", __func__, __LINE__, freq_list[i]);
+            if (nla_put_u32(msg, i + 1, freq_list[i])) {
+                wifi_hal_error_print("%s:%d: [SCAN] nl message build failure (freq's)\n", __func__, __LINE__);
+                goto failure;
+            }
+        }
+        nla_nest_end(msg, freqs);
+    }
+
+    /* In case that flags are present, update msg with it */
+    if (flags != 0) {
+        wifi_hal_dbg_print("%s:%d: [SCAN] set SCAN flags (0x%x)\n", __func__, __LINE__, flags);
+        if (nla_put_u32(msg, NL80211_ATTR_SCAN_FLAGS, flags)) {
+            wifi_hal_error_print("%s:%d: [SCAN] nl message build failure (flags)\n", __func__, __LINE__);
+            goto failure;
+        }
+    }
 
     ret = send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
-    if (ret == 0) {
-        return 0;
+    if (ret) {
+        wifi_hal_error_print("%s:%d: [SCAN] TRIGGER_SCAN command failed: ret=%d (%s)\n", __func__, __LINE__, ret, strerror(-ret));
+        return -1;
     }
+    wifi_hal_dbg_print("%s:%d: [SCAN] scan started successfully\n", __func__, __LINE__);
+    return 0;
 
-    wifi_hal_error_print("%s:%d: Scan command failed: ret=%d (%s)\n", __func__, __LINE__,
-                      ret, strerror(-ret));
-
+failure:
+    nlmsg_free(msg);
     return -1;
 }
 #if 0
@@ -5490,6 +5702,664 @@ static int bss_info_handler(struct nl_msg *msg, void *arg)
     return NL_SKIP;
 }
 #endif
+
+//  ========= scan results parser ===============
+
+// MXL vendor-specific attribute
+#define NO_NL80211_BSS_NOISE
+
+struct parse_ies_data {
+    unsigned char *ie;
+    int ielen;
+};
+
+#if 0
+static const unsigned char ms_oui[3] = { 0x00, 0x50, 0xf2 };
+#endif
+
+// - helper macro for copying string
+#define _COPY(out,s)   ({ \
+    int res = wifi_strcpy(out, sizeof(out), s); \
+    if (res) wifi_hal_error_print("%s:%d: string copying error!\n", __func__, __LINE__); \
+    res; \
+})
+
+// - helper macro for adding string to a comma-separated list
+#define _APPEND(out,s) ({ \
+    int res = str_list_append(out, sizeof(out), s); \
+    if (res) wifi_hal_error_print("%s:%d: string adding error!\n", __func__, __LINE__); \
+    res; \
+})
+
+static void parse_supprates(const uint8_t type, uint8_t len,
+                const uint8_t *data,
+                const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    int i;
+    wifi_bitrate_t rates;
+
+    (void)type;
+    (void)ie_buffer;
+
+    for (i = 0; i < len; i++) {
+        unsigned r = data[i] & 0x7f;
+
+        if ( r/2 == 11 ) {
+            if (bss->oper_freq_band & WIFI_FREQUENCY_2_4_BAND) {
+                bss->supp_standards |= WIFI_80211_VARIANT_B;
+                bss->oper_standards = WIFI_80211_VARIANT_B;
+            }
+        }
+        else if ( r/2 == 54 )
+        {
+            if (bss->oper_freq_band & WIFI_FREQUENCY_5_BAND) {
+                bss->supp_standards |= WIFI_80211_VARIANT_A;
+                bss->oper_standards = WIFI_80211_VARIANT_A;
+            }
+            else{
+                bss->supp_standards |= WIFI_80211_VARIANT_G;
+                bss->oper_standards = WIFI_80211_VARIANT_G;
+            }
+        }
+
+        rates = 0;
+        switch (r) {
+            case 1*2:
+                rates = WIFI_BITRATE_1MBPS;
+                break;
+            case 2*2:
+                rates = WIFI_BITRATE_2MBPS;
+                break;
+            case 11: // 5.5
+                rates = WIFI_BITRATE_5_5MBPS;
+                break;
+            case 6*2:
+                rates = WIFI_BITRATE_6MBPS;
+                break;
+            case 9*2:
+                rates = WIFI_BITRATE_9MBPS;
+                break;
+            case 11*2:
+                rates = WIFI_BITRATE_11MBPS;
+                break;
+            case 12*2:
+                rates = WIFI_BITRATE_12MBPS;
+                break;
+            case 18*2:
+                rates = WIFI_BITRATE_18MBPS;
+                break;
+            case 24*2:
+                rates = WIFI_BITRATE_24MBPS;
+                break;
+            case 36*2:
+                rates = WIFI_BITRATE_36MBPS;
+                break;
+            case 48*2:
+                rates = WIFI_BITRATE_48MBPS;
+                break;
+            case 54*2:
+                rates = WIFI_BITRATE_54MBPS;
+                break;
+            default:
+                wifi_hal_error_print("%s:%d: [SCAN] Unsupported bitrate value: 0x%02X (%u.%u Mbps)\n",
+                    __func__, __LINE__, r, r/2, 5*(r & 1)); 
+                break;
+        }
+
+        if ( data[i] & 0x80 ) {
+            bss->basic_rates |= rates;
+        }
+        else {
+            bss->supp_rates |= rates;
+        }
+    }
+}
+
+static inline wifi_security_modes_t add_wpa(wifi_security_modes_t mode)
+{
+    switch (mode) {
+        case wifi_security_mode_wpa2_personal:
+            return wifi_security_mode_wpa_wpa2_personal;
+        case wifi_security_mode_wpa2_enterprise:
+            return wifi_security_mode_wpa_wpa2_enterprise;
+        default:
+            return wifi_security_mode_wpa_personal;
+    }
+}
+
+static inline wifi_security_modes_t add_wpa2(wifi_security_modes_t mode)
+{
+    switch (mode) {
+        case wifi_security_mode_wpa_personal:
+            return wifi_security_mode_wpa_wpa2_personal;
+        case wifi_security_mode_wpa_enterprise:
+            return wifi_security_mode_wpa_wpa2_enterprise;
+        default:
+            return wifi_security_mode_wpa2_personal;
+    }
+}
+
+static inline wifi_security_modes_t add_enterprise(wifi_security_modes_t mode)
+{
+    switch (mode) {
+        case wifi_security_mode_wpa2_personal:
+            return wifi_security_mode_wpa2_enterprise;
+        case wifi_security_mode_wpa_wpa2_personal:
+            return wifi_security_mode_wpa_wpa2_enterprise;
+        default:
+            return wifi_security_mode_wpa_enterprise;
+    }
+}
+
+#define PARSE_CHECK(name, len, min_value) \
+    if ((len) == 0) return; \
+    else if ((len) < (min_value)) { \
+        wifi_hal_error_print("%s:%d: [SCAN] incomplete " name "\n", __func__, __LINE__); \
+        return; \
+    }
+
+static void parse_rsn(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    uint16_t suite_count = 0;
+    uint i;
+
+    (void)type;
+    (void)len;
+    (void)data;
+    (void)ie_buffer;
+
+    // skip version
+    len -= 2; data += 2;
+
+    if (len == 0) {
+        // - No elements, default: AES, WPA2
+        bss->enc_method |= wifi_encryption_aes;
+        bss->sec_mode = add_wpa2(bss->sec_mode);
+        return;
+    }
+
+    if (len < 4) {
+        wifi_hal_error_print("%s:%d: [SCAN] incomplete Group Cipher suite\n", __func__, __LINE__);
+        return;
+    }
+
+    // - group suit type
+    {
+        uint32_t group_suite_type = WPA_GET_BE32(data);
+        switch (group_suite_type) {
+            case RSN_CIPHER_SUITE_NONE:
+                bss->sec_mode = wifi_security_mode_none;
+                bss->enc_method = wifi_encryption_none;
+                break;
+            case RSN_CIPHER_SUITE_WEP40:
+                bss->sec_mode = wifi_security_mode_wep_64;
+                bss->enc_method = wifi_encryption_none;
+                break;
+            case RSN_CIPHER_SUITE_WEP104:
+                bss->sec_mode = wifi_security_mode_wep_128;
+                bss->enc_method = wifi_encryption_none;
+                break;
+            case RSN_CIPHER_SUITE_TKIP:
+                bss->sec_mode = add_wpa(bss->sec_mode);
+                bss->enc_method |= wifi_encryption_tkip;
+                break;
+            case RSN_CIPHER_SUITE_CCMP:
+                bss->sec_mode = add_wpa2(bss->sec_mode);
+                bss->enc_method |= wifi_encryption_aes;
+                break;
+            default:
+                // unsupported combination (can be exteneded in future)
+                break;
+        }
+        len -= 4; data += 4;
+    }
+
+    //- Pairwise Cipher suite
+    PARSE_CHECK("Pairwise Cipher suite count", len, 2);
+    {
+        suite_count = WPA_GET_LE16(data);
+        len -= 2; data += 2;
+    }
+
+    PARSE_CHECK("Pairwise Cipher suite", len, 4*suite_count);
+    {
+        for (i = 0; i < suite_count; ++i) {
+            uint32_t suite_type = WPA_GET_BE32(data);
+            switch (suite_type) {
+                case RSN_CIPHER_SUITE_NONE:
+                    break;
+                case RSN_CIPHER_SUITE_WEP40:
+                    bss->sec_mode = wifi_security_mode_wep_64;
+                    //bss->enc_method = wifi_encryption_none;
+                    break;
+                case RSN_CIPHER_SUITE_WEP104:
+                    bss->sec_mode = wifi_security_mode_wep_128;
+                    //bss->enc_method = wifi_encryption_none;
+                    break;
+                case RSN_CIPHER_SUITE_TKIP:
+                    bss->sec_mode = add_wpa(bss->sec_mode);
+                    bss->enc_method |= wifi_encryption_tkip;
+                    break;
+                case RSN_CIPHER_SUITE_CCMP:
+                    bss->sec_mode = add_wpa2(bss->sec_mode);
+                    bss->enc_method |= wifi_encryption_aes;
+                    break;
+                default:
+                    // unsupported combination (can be exteneded in future)
+                    break;
+            }
+            len -= 4; data += 4;
+        }
+    }
+
+    //- AKM suite
+    PARSE_CHECK("AKM suite count", len, 2);
+    {
+        suite_count = WPA_GET_LE16(data);
+        len -= 2; data += 2;
+    }
+
+    PARSE_CHECK("AKM suite", len, 4*suite_count);
+    {
+        for (i = 0; i < suite_count; ++i) {
+            uint32_t suite_type = WPA_GET_BE32(data);
+            switch (suite_type) {
+                case WPA_AUTH_KEY_MGMT_UNSPEC_802_1X:
+                    bss->sec_mode = add_enterprise(bss->sec_mode);
+                    break;
+                default:
+                    // unsupported combination (can be exteneded in future)
+                    break;
+            }
+            len -= 4; data += 4;
+        }
+    }
+}
+
+static void parse_secchan_offs(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)len;
+    (void)data;
+    (void)ie_buffer;
+    (void)bss;
+
+    /* Placeholder for secondary channel offset parsing */
+    /*
+    switch (data[0]) {
+        case 0:
+            // - no secondary
+            break;
+        case 1:
+            // - above CF
+            break;
+        case 3:
+            // - below CF
+            break;
+    }
+    */
+}
+
+static void parse_ht_capa(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)len;
+    (void)ie_buffer;
+
+    /* Std 802.11-2020 9.4.2.55.2 */
+    if (data[0] & (BIT(1))) {
+        bss->supp_chan_bw |= WIFI_CHANNELBANDWIDTH_40MHZ;
+    }
+}
+
+static void parse_ht_op(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)len;
+    (void)ie_buffer;
+
+    /* TODO: data[0] contains channel number.
+    * Should we use it instead of calculation from bss[NL80211_BSS_FREQUENCY]? */
+
+    switch (data[1] & 0x3) {
+        case 0:
+            bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_20MHZ;
+            break;
+        case 1:
+            // - Above central freq
+            bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_40MHZ;
+            break;
+        case 3:
+            // - Below central freq
+            bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_40MHZ;
+            break;
+    }
+
+    bss->supp_standards |= WIFI_80211_VARIANT_N;
+    bss->oper_standards = WIFI_80211_VARIANT_N;
+}
+
+static void parse_tim(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)len;
+    (void)ie_buffer;
+
+    bss->dtim_period = (unsigned int) data[1];
+}
+
+static void parse_vht_capa(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)len;
+    (void)ie_buffer;
+
+    bss->supp_chan_bw |= (WIFI_CHANNELBANDWIDTH_20MHZ | WIFI_CHANNELBANDWIDTH_40MHZ | WIFI_CHANNELBANDWIDTH_80MHZ);
+
+    /* Std 802.11-2020 9.4.2.157.2 */
+    if (data[0] & (BIT(2)|BIT(3))) {
+        bss->supp_chan_bw |= WIFI_CHANNELBANDWIDTH_160MHZ;
+    }
+}
+
+static void parse_vht_oper(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)len;
+    (void)ie_buffer;
+
+    switch (data[0]) {
+        case 0:
+            break;
+
+        case 1:
+            if (data[2]) {
+                bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_160MHZ;
+            }
+            else {
+                bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_80MHZ;
+            }
+            break;
+
+        case 2:
+            /* See standard */
+            bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_160MHZ;
+            break;
+
+        case 3:
+            bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_80_80MHZ;
+            break;
+
+        default:
+            wifi_hal_error_print("%s:%d: [SCAN] Illegal value: %u\n", __func__, __LINE__, data[0]);
+            break;
+    }
+
+    if (bss->oper_freq_band & WIFI_FREQUENCY_5_BAND) {
+        bss->supp_standards |= WIFI_80211_VARIANT_AC;
+        bss->oper_standards = WIFI_80211_VARIANT_AC;
+    }
+}
+
+static void parse_he_capa(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    uint8_t he_supported_chan_width_set;
+
+    (void)type;
+    (void)ie_buffer;
+
+    if (len <= 7) {
+        wifi_hal_error_print("%s:%d: [SCAN] length of he capabilities elem is %hhu <= 7\n", __func__, __LINE__, len);
+        return;
+    }
+
+    /* [0] = elem_id ; [1-6] = MAC capab ; [7-17] = PHY capab
+    * PHY_capab[0] = 1 BIT resv + 7 BITs for Supported Channel Width Set */
+    he_supported_chan_width_set = data[7] >> 1;
+
+    bss->supp_chan_bw |= WIFI_CHANNELBANDWIDTH_20MHZ;
+
+    /* B0 indicates support for a 40 MHz channel width in 2.4GHz */
+    if ((bss->oper_freq_band & WIFI_FREQUENCY_2_4_BAND) && (he_supported_chan_width_set & BIT(0))) {
+        bss->supp_chan_bw |= WIFI_CHANNELBANDWIDTH_40MHZ;
+    }
+
+    /* B1 indicates support for a 40 MHz and 80 MHz channel width in 5GHz */
+    if ((bss->oper_freq_band & WIFI_FREQUENCY_5_BAND) && (he_supported_chan_width_set & BIT(1))) {
+        bss->supp_chan_bw |= (WIFI_CHANNELBANDWIDTH_40MHZ | WIFI_CHANNELBANDWIDTH_80MHZ);
+    }
+
+    /* B2 indicates support for a 160 MHz channel width in 5GHz
+    * B3 indicates support for a 160/80+80 MHz channel width in 5GHz */
+    if ((bss->oper_freq_band & WIFI_FREQUENCY_5_BAND) && (he_supported_chan_width_set & (BIT(2) | BIT(3)))) {
+        bss->supp_chan_bw |= WIFI_CHANNELBANDWIDTH_160MHZ;
+    }
+
+    bss->supp_standards |= WIFI_80211_VARIANT_AX;
+    bss->oper_standards = WIFI_80211_VARIANT_AX;
+}
+
+static void parse_he_oper(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)ie_buffer;
+
+    if (len <= 4) {
+        wifi_hal_error_print("%s:%d: [SCAN] length of he capabilities elem is %hhu <= 4\n", __func__, __LINE__, len);
+        return;
+    }
+
+    /* [0] = elem_id ; [1-3] = HE Oper Params ; [4-4] = BSS color; [5-6] = MCS NSS; [7-9] VHT oper info;
+    * HE_Oper_Params.bits[14] = VHT Oper Info Present boolean */
+    if ((bss->oper_freq_band & WIFI_FREQUENCY_5_BAND) && (data[2] & BIT(6))) {
+        if (len > 9) {
+            data += 7;
+
+            switch (data[0])
+            {
+                case 0:
+                    break;
+                /* Set to 1 for 80 MHz, 160 MHz or 80+80 MHz BSS bandwidth */
+                case 1:
+                    if (data[2]) {
+                        int center_freq_seg0 = data[1];
+                        int center_freq_seg1 = data[2];
+
+                        if (abs(center_freq_seg1 - center_freq_seg0) == 16)
+                            bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_160MHZ;
+                        else
+                            bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_80_80MHZ;
+                    } else {
+                        bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_80MHZ;
+                    }
+                    break;
+
+                /* Set to 2 for 160 MHz BSS bandwidth (deprecated) */
+                case 2:
+                    bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_160MHZ;
+                    break;
+
+                /* Set to 3 for non-contiguous 80+80 MHz BSS bandwidth (deprecated) */
+                case 3:
+                    bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_80_80MHZ;
+                    break;
+
+                default:
+                    wifi_hal_error_print("%s:%d: [SCAN] illegal 'Values in the range 4 to 255 are reserved.'\n", __func__, __LINE__);
+            }
+        } else
+            wifi_hal_error_print("%s:%d: [SCAN] VHT oper info present bit is on, by len is %hu\n", __func__, __LINE__, len);
+    }
+
+    bss->supp_standards |= WIFI_80211_VARIANT_AX;
+    bss->oper_standards = WIFI_80211_VARIANT_AX;
+}
+
+static void parse_bss_load(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)len;
+    (void)ie_buffer;
+
+    bss->chan_utilization = ((unsigned)data[2] * 100) / 255;
+}
+
+static void parse_extension_tag(const uint8_t type, uint8_t len, const uint8_t *data,
+                const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    if (len == 0) {
+        wifi_hal_error_print("%s:%d: [SCAN] length of extension elem is 0\n", __func__, __LINE__);
+        return;
+    }
+
+    switch (data[0]) {
+        case WLAN_EID_EXT_HE_CAPABILITIES:
+            parse_he_capa(type, len, data, ie_buffer, bss);
+            break;
+        case WLAN_EID_EXT_HE_OPERATION:
+            parse_he_oper(type, len, data, ie_buffer, bss);
+            break;
+        default:
+            break;
+    }
+}
+
+static void parse_ssid(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)ie_buffer;
+
+    memset(bss->ssid, 0, sizeof(bss->ssid));
+    if (len > sizeof(bss->ssid)-1) len = sizeof(bss->ssid)-1; // - reserve 1 byte for zero char
+    memcpy(bss->ssid, data, len);
+}
+
+struct ie_parse {
+    const char *name;
+    void (*parser)(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss);
+    uint8_t minlen, maxlen;
+    uint8_t flags;
+};
+
+static void parse_ie(const struct ie_parse *p, const uint8_t type, uint8_t len,
+            const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    if (!p->parser) {
+        /* wifi_hal_error_print("%s:%d: [SCAN] no parser!\n", __func__, __LINE__); */
+        return;
+    }
+
+    if (len < p->minlen || len > p->maxlen) {
+        wifi_hal_error_print("%s:%d: [SCAN] Elem %u: length %u doesn't match 'min' and 'max' len criterion: [%u:%u]\n", __func__, __LINE__,
+            type, len, p->minlen, p->maxlen);
+        return;
+    }
+
+    p->parser(type, len, data, ie_buffer, bss);
+}
+
+enum parse_ie_type {
+    PARSE_SCAN,
+    PARSE_LINK,
+};
+
+static const struct ie_parse ie_parsers[] = {
+    [WLAN_EID_SSID]           = { "SSID", parse_ssid, 0, 32, BIT(PARSE_SCAN) | BIT(PARSE_LINK), },
+    [WLAN_EID_SUPP_RATES]     = { "Supported rates", parse_supprates, 0, 255, BIT(PARSE_SCAN), },
+    [WLAN_EID_TIM]            = { "TIM", parse_tim, 4, 255, BIT(PARSE_SCAN), },
+    [WLAN_EID_BSS_LOAD]       = { "BSS Load", parse_bss_load, 5, 5, BIT(PARSE_SCAN), },
+    [WLAN_EID_HT_CAP]         = { "HT capabilities", parse_ht_capa, 26, 26, BIT(PARSE_SCAN), },
+    [WLAN_EID_HT_OPERATION]   = { "HT operation", parse_ht_op, 22, 22, BIT(PARSE_SCAN), },
+    [WLAN_EID_VHT_CAP]        = { "VHT capabilities", parse_vht_capa, 12, 255, BIT(PARSE_SCAN), },
+    [WLAN_EID_VHT_OPERATION]  = { "VHT operation", parse_vht_oper, 5, 255, BIT(PARSE_SCAN), },
+    [WLAN_EID_RSN]            = { "RSN", parse_rsn, 2, 255, BIT(PARSE_SCAN), },
+    [WLAN_EID_EXT_SUPP_RATES] = { "Extended supported rates", parse_supprates, 0, 255, BIT(PARSE_SCAN), },
+    [WLAN_EID_SECONDARY_CHANNEL_OFFSET] = { "Secondary Channel Offset", parse_secchan_offs, 1, 1, BIT(PARSE_SCAN), },
+    [WLAN_EID_EXTENSION]      = { "Extension Tag", parse_extension_tag, 0, 255, BIT(PARSE_SCAN), },
+};
+
+#if 0
+static void parse_wifi_wpa(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    (void)type;
+    (void)len;
+    (void)data;
+    (void)ie_buffer;
+
+    // - append TKIP
+    bss->enc_method |= wifi_encryption_tkip;
+    // - append WPA
+    bss->sec_mode = (bss->sec_mode == wifi_security_mode_wpa2_personal)
+        ? wifi_security_mode_wpa_wpa2_personal
+        : wifi_security_mode_wpa_personal;
+}
+
+static const struct ie_parse wifi_parsers[] = {
+    [1] = { "WPA", parse_wifi_wpa, 2, 255, BIT(PARSE_SCAN), }
+};
+#endif
+
+static void parse_vendor(unsigned char len, unsigned char *data)
+{
+    (void)len;
+    (void)data;
+#if 0
+    if (len < 3) {
+        return;
+    }
+
+    if (len >= 4 && memcmp(data, ms_oui, 3) == 0) {
+        if (data[3] < ARRAY_SIZE(wifi_parsers) &&
+            wifi_parsers[data[3]].name &&
+            wifi_parsers[data[3]].flags) {
+            return;
+        }
+        return;
+    }
+#endif
+}
+
+static void parse_ies(unsigned char *ie, int ielen, wifi_bss_info_t *bss)
+{
+    struct parse_ies_data ie_buffer = {
+        .ie = ie,
+        .ielen = ielen };
+
+    /* Set initial values, needed in case its legacy mode AP with no HT, VHT or HE IEs present */
+    bss->supp_chan_bw |= WIFI_CHANNELBANDWIDTH_20MHZ;
+    bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_20MHZ;
+
+    while (ielen >= 2 && ielen >= ie[1]) {
+        uint16_t elem_id = (uint16_t)ie[0];
+
+        if (elem_id < ARRAY_SIZE(ie_parsers) &&
+            ie_parsers[elem_id].name &&
+            ie_parsers[elem_id].flags ) {
+            parse_ie(&ie_parsers[elem_id], elem_id, ie[1], ie + 2, &ie_buffer, bss);
+        } else if (ie[0] == WLAN_EID_VENDOR_SPECIFIC /* vendor */) {
+            parse_vendor(ie[1], ie + 2);
+        }
+        ielen -= ie[1] + 2;
+        ie += ie[1] + 2;
+    }
+}
+
+// ==========================================
+
 static int scan_info_handler(struct nl_msg *msg, void *arg)
 {
     wifi_interface_info_t *interface;
@@ -5511,41 +6381,35 @@ static int scan_info_handler(struct nl_msg *msg, void *arg)
         [NL80211_BSS_PARENT_TSF] = { .type = NLA_U64 },
         [NL80211_BSS_PARENT_BSSID] = { .type = NLA_UNSPEC },
         [NL80211_BSS_LAST_SEEN_BOOTTIME] = { .type = NLA_U64 },
+#ifndef NO_NL80211_BSS_NOISE
+        [NL80211_BSS_NOISE] = { .type = NLA_U8 },
+#endif
     };
+
     mac_address_t   bssid;
-    mac_addr_str_t bssid_str;
+    mac_addr_str_t  bssid_str = {0};
     wifi_vap_info_t *vap;
     ieee80211_tlv_t *rsn_ie = NULL;
     ieee80211_tlv_t *ie = NULL, *ie_ssid = NULL;
     signed int len;
     unsigned short ie_ssid_len;
-    wifi_sta_priv_t *sta;
-    wifi_bss_info_t *scan_info = NULL;
-    const char *key;
-    wifi_bss_info_t l_scan_info;
-    ssid_t          l_ssid;
-    memset(l_ssid, 0, sizeof(l_ssid));
+    const char *key = NULL;
+    wifi_bss_info_t* scan_info_ap = NULL;
+    ssid_t          ssid = {0};
 
     interface = (wifi_interface_info_t *)arg;
     vap = &interface->vap_info;
-
-    if (vap->vap_mode != wifi_vap_mode_sta) {
-        wifi_hal_error_print("%s:%d:not sta mode\n", __func__, __LINE__);
-        return NL_SKIP;
-    }
-
-    sta = &interface->u.sta;
 
     gnlh = nlmsg_data(nlmsg_hdr(msg));
     nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
 
     if (tb[NL80211_ATTR_BSS] == NULL) {
-        wifi_hal_error_print("%s:%d:bss attribute not present\n", __func__, __LINE__);
+        wifi_hal_error_print("%s:%d: [SCAN] bss attribute not present\n", __func__, __LINE__);
         return NL_SKIP;
     }
 
     if (nla_parse_nested(bss, NL80211_BSS_MAX, tb[NL80211_ATTR_BSS], bss_policy) != 0) {
-        wifi_hal_error_print("%s:%d:nested bss attribute not present\n", __func__, __LINE__);
+        wifi_hal_error_print("%s:%d: [SCAN] nested bss attribute not present\n", __func__, __LINE__);
         return NL_SKIP;
     }
 
@@ -5553,80 +6417,175 @@ static int scan_info_handler(struct nl_msg *msg, void *arg)
         memcpy(bssid, nla_data(bss[NL80211_BSS_BSSID]), sizeof(mac_address_t));
         key = to_mac_str(bssid, bssid_str);
     } else {
-        //wifi_hal_dbg_print("%s:%d:ssid for BSSID:%s not found\n", __func__, __LINE__,
-            //to_mac_str(bssid, bssid_str));
+        // wifi_hal_dbg_print("%s:%d: [SCAN] BSSID not found\n", __func__, __LINE__);
         return NL_SKIP;
     }
 
     if (bss[NL80211_BSS_INFORMATION_ELEMENTS]) {
         ie = nla_data(bss[NL80211_BSS_INFORMATION_ELEMENTS]);
         len = nla_len(bss[NL80211_BSS_INFORMATION_ELEMENTS]);
-        wifi_hal_dbg_print("IE LEN %d\n", len);
+        wifi_hal_dbg_print("[SCAN] BSSID: %s, IE LEN %d\n", bssid_str, len);
     } else {
         ie = NULL;
         len = 0;
-        //wifi_hal_dbg_print("%s:%d:ssid for BSSID:%s not found\n", __func__, __LINE__,
-            //to_mac_str(bssid, bssid_str));
+        // wifi_hal_dbg_print("%s:%d: [SCAN] BSS info for BSSID:%s not found\n", __func__, __LINE__, key);
         return NL_SKIP;
     }
 
     if (get_ie_by_eid(WLAN_EID_SSID, (unsigned char *)ie, len, (unsigned char **)&ie_ssid, &ie_ssid_len) == true) {
-        memcpy(l_ssid, ie_ssid->value, ie_ssid_len - sizeof(ieee80211_tlv_t));
+        size_t ssid_len = ie_ssid_len - sizeof(ieee80211_tlv_t);
+        if (ssid_len > sizeof(ssid_t)-1) ssid_len = sizeof(ssid_t)-1;
+        memcpy(ssid, ie_ssid->value, ssid_len);
     }
 
-    if (strlen(l_ssid) != 0) {
-        // create or update the scan info
-        scan_info = hash_map_get(sta->scan_info_map, key);
-        if (scan_info == NULL) {
-            scan_info = (wifi_bss_info_t *)malloc(sizeof(wifi_bss_info_t));
-            memset(scan_info, 0, sizeof(wifi_bss_info_t));
-            memcpy(scan_info->bssid, bssid, sizeof(bssid_t));
-            memcpy(scan_info->ssid, l_ssid, sizeof(ssid_t));
-            hash_map_put(sta->scan_info_map, strdup(key), scan_info);
-        } else {
-            memcpy(scan_info->ssid, l_ssid, sizeof(ssid_t));
-        }
-    } else {
-        scan_info = &l_scan_info;
+    // - create separate AP info entry for wifi_getNeighboringWiFiStatus().
+    //   The scan_info_ap_map contains all SSID's including hidden (with empty SSID name)
+    scan_info_ap = (wifi_bss_info_t *)calloc(1, sizeof(wifi_bss_info_t));
+    if (!scan_info_ap) {
+        wifi_hal_error_print("%s:%d: [SCAN] memory allocation error!\n", __func__, __LINE__);
+        return NL_SKIP;
     }
 
+    // - reset security mode
+    scan_info_ap->sec_mode = wifi_security_mode_none;
+
+    // - update BSSID and SSID in AP scan results
+    memcpy(scan_info_ap->bssid, bssid, sizeof(mac_address_t));
+    _COPY(scan_info_ap->ssid, ssid);
+
+    // - freq / channel / band
     if (bss[NL80211_BSS_FREQUENCY]) {
-        scan_info->freq = nla_get_u32(bss[NL80211_BSS_FREQUENCY]);
+        uint freq = nla_get_u32(bss[NL80211_BSS_FREQUENCY]);
+        scan_info_ap->freq = freq;
+
+        if ( freq >= 5955 ) {
+            scan_info_ap->oper_freq_band = WIFI_FREQUENCY_6_BAND;
+        }
+        else if( freq >= 5180 ) {
+            scan_info_ap->oper_freq_band = WIFI_FREQUENCY_5_BAND;
+        }
+        else {
+            scan_info_ap->oper_freq_band = WIFI_FREQUENCY_2_4_BAND;
+        }
     }
 
+    // - beacon interval
     if (bss[NL80211_BSS_BEACON_INTERVAL]) {
-        scan_info->beacon_int = nla_get_u16(bss[NL80211_BSS_BEACON_INTERVAL]);
+        uint beacon_int = nla_get_u16(bss[NL80211_BSS_BEACON_INTERVAL]);
+        scan_info_ap->beacon_int = beacon_int;
     }
 
+    // - capabillities
     if (bss[NL80211_BSS_CAPABILITY]) {
-        scan_info->caps = nla_get_u16(bss[NL80211_BSS_CAPABILITY]);
+        ushort caps = nla_get_u16(bss[NL80211_BSS_CAPABILITY]);
+        scan_info_ap->caps = caps;
+
+        if (caps & WLAN_CAPABILITY_PRIVACY) {
+            if ((scan_info_ap->sec_mode == wifi_security_mode_none) || (scan_info_ap->sec_mode == 0)) {
+                /* - update sec_mode only uf it wasn't already set
+                   - set sec_mode to WEP_64.
+                     In fact, we should end up returning the string "WEP" without the details.
+                     If detailed information about the WEP encryption type is requested, it can be added later.
+                */
+                scan_info_ap->sec_mode = wifi_security_mode_wep_64;
+            }
+        }
     }
 
+    // - RSSI
     if (bss[NL80211_BSS_SIGNAL_MBM]) {
-        scan_info->rssi = nla_get_u32(bss[NL80211_BSS_SIGNAL_MBM]);
-        scan_info->rssi /= 100;
-    } else if (bss[NL80211_BSS_SIGNAL_UNSPEC]) {
-        scan_info->rssi = nla_get_u8(bss[NL80211_BSS_SIGNAL_UNSPEC]);
+        int rssi = nla_get_u32(bss[NL80211_BSS_SIGNAL_MBM]);
+        rssi /= 100;
+        scan_info_ap->rssi = rssi;
+    }
+    else if (bss[NL80211_BSS_SIGNAL_UNSPEC]) {
+        int rssi = nla_get_u8(bss[NL80211_BSS_SIGNAL_UNSPEC]);
+        scan_info_ap->rssi = rssi;
     }
 
-    if (strcmp(scan_info->ssid, vap->u.sta_info.ssid) == 0) {
-        wifi_hal_dbg_print("%s:%d: found backhaul bssid:%s rssi:%d on freq:%d for ssid:%s\n", __func__, __LINE__,
-                       to_mac_str(bssid, bssid_str), scan_info->rssi, scan_info->freq, scan_info->ssid);
-        memcpy(vap->u.sta_info.bssid, bssid, sizeof(bssid_t));
+#ifndef NO_NL80211_BSS_NOISE
+    wifi_hal_dbg_print("noise attribute: %p\n", bss[NL80211_BSS_NOISE]);
+    // - noise
+    if (bss[NL80211_BSS_NOISE]) {
+        uint8_t noise = nla_get_u8(bss[NL80211_BSS_NOISE]);
+        scan_info_ap->noise = noise;
+        wifi_hal_dbg_print("noise: %d\n", noise);
+    }
+#else
+    // wifi_hal_dbg_print("WARNING: NL80211_BSS_NOISE is not defined! Need to update header nl80211.h\n");
+#endif
+
+    // - ies
+    if (bss[NL80211_BSS_INFORMATION_ELEMENTS]) {
+        if (bss[NL80211_BSS_BEACON_IES])
+            parse_ies(nla_data(bss[NL80211_BSS_INFORMATION_ELEMENTS]),
+                nla_len(bss[NL80211_BSS_INFORMATION_ELEMENTS]), scan_info_ap);
+    }
+    else {
+        if (bss[NL80211_BSS_BEACON_IES]) {
+            parse_ies(nla_data(bss[NL80211_BSS_BEACON_IES]),
+                nla_len(bss[NL80211_BSS_BEACON_IES]), scan_info_ap);
+        }
+    }
+
+    if (vap->vap_mode == wifi_vap_mode_sta) {
+        if (strcmp(scan_info_ap->ssid, vap->u.sta_info.ssid) == 0) {
+            wifi_hal_dbg_print("%s:%d: [SCAN] found backhaul bssid:%s rssi:%d on freq:%d for ssid:%s\n", __func__, __LINE__,
+                        to_mac_str(bssid, bssid_str), scan_info_ap->rssi, scan_info_ap->freq, scan_info_ap->ssid);
+            memcpy(vap->u.sta_info.bssid, bssid, sizeof(bssid_t));
+        }
     }
 
     if (ie != NULL) {
-        wifi_hal_dbg_print("RSN FOUND\n");
+        // wifi_hal_dbg_print("[SCAN] RSN FOUND\n");
         rsn_ie = (ieee80211_tlv_t *)get_ie((unsigned char*)ie, len, WLAN_EID_RSN);
 
         if (rsn_ie != NULL) {
-            scan_info->ie_len = rsn_ie->length + 2;
-            os_memcpy(scan_info->ie, rsn_ie, scan_info->ie_len);
+            scan_info_ap->ie_len = rsn_ie->length + 2;
+            os_memcpy(scan_info_ap->ie, rsn_ie, scan_info_ap->ie_len);
         } else {
-            wifi_hal_dbg_print("RSN NOT FOUND\n");
+            // wifi_hal_dbg_print("[SCAN] RSN NOT FOUND\n");
         }
     }
 
+    // - create or update the scan info in 'scan_info_map'
+    if (ssid[0] != '\0') {
+        wifi_bss_info_t *scan_info = NULL;
+        pthread_mutex_lock(&interface->scan_info_mutex);
+        scan_info = hash_map_get(interface->scan_info_map, key);
+        if (scan_info == NULL) {
+            scan_info = (wifi_bss_info_t *)calloc(1, sizeof(wifi_bss_info_t));
+            if (scan_info == NULL) {
+                pthread_mutex_unlock(&interface->scan_info_mutex);
+                free(scan_info_ap);
+                wifi_hal_error_print("%s:%d: [SCAN] memory allocation error!\n", __func__, __LINE__);
+                return NL_SKIP;
+            }
+
+            if (hash_map_put(interface->scan_info_map, strdup(key), scan_info)) {
+                pthread_mutex_unlock(&interface->scan_info_mutex);
+                free(scan_info);
+                free(scan_info_ap);
+                wifi_hal_error_print("%s:%d: [SCAN] map adding error!\n", __func__, __LINE__);
+                return NL_SKIP;
+            }
+        }
+        // - copy full info
+        *scan_info = *scan_info_ap;
+        pthread_mutex_unlock(&interface->scan_info_mutex);
+    }
+
+    // - add AP info into AP map under AP mutex
+    pthread_mutex_lock(&interface->scan_info_ap_mutex);
+    if (hash_map_put(interface->scan_info_ap_map[0], strdup(key), scan_info_ap)) {
+        pthread_mutex_unlock(&interface->scan_info_ap_mutex);
+        wifi_hal_error_print("%s:%d: map adding error!\n", __func__, __LINE__);
+        free(scan_info_ap);
+        return NL_SKIP;
+    }
+    pthread_mutex_unlock(&interface->scan_info_ap_mutex);
+
+    // wifi_hal_dbg_print("%s:%d: [SCAN] bssid:%s, ssid:%s\n", __func__, __LINE__, bssid_str, l_ssid);
     return NL_SKIP;
 }
 
@@ -6286,7 +7245,62 @@ int wifi_drv_send_action(void *priv,
                       int no_cck)
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
-    return 0;
+
+    wifi_interface_info_t *interface;
+
+    interface = (wifi_interface_info_t *)priv;
+
+    int ret = -1;
+    unsigned char *buf;
+    struct ieee80211_hdr *hdr;
+    int off_chan = 1;
+
+    if ((int) freq == interface->u.ap.iface.freq &&
+        interface->beacon_set)
+    {
+        off_chan = 0;
+    }
+
+    wifi_hal_dbg_print("%s:%d: nl80211: Send Action frame (ifindex=%d, "
+            "freq=%u MHz wait=%d ms no_cck=%d offchanok=%d)",__func__, __LINE__,
+            interface->index, freq, wait_time, no_cck, off_chan);
+
+    buf = (unsigned char*) calloc(sizeof(struct ieee80211_hdr) + data_len, sizeof(unsigned char));
+    if (buf == NULL)
+        return ret;
+    memcpy(buf + sizeof(struct ieee80211_hdr), data, data_len);
+    hdr = (struct ieee80211_hdr *) buf;
+    hdr->frame_control = IEEE80211_FC(WLAN_FC_TYPE_MGMT, WLAN_FC_STYPE_ACTION);
+    memcpy(hdr->addr1, dst, ETH_ALEN);
+    memcpy(hdr->addr2, src, ETH_ALEN);
+    memcpy(hdr->addr3, bssid, ETH_ALEN);
+
+    int use_cookie = 0;
+    int no_ack = 0; // wait for ACK
+    uint16_t *csa_offs = NULL;
+    size_t csa_offs_len = 0;
+
+    // workaround <--
+    // TODO:
+    // in case we send off-chan action frame
+    // fill csa offset data
+    if (off_chan) {
+        csa_offs_len = 1;
+        csa_offs = (uint16_t*) calloc(csa_offs_len, sizeof(uint16_t));
+        if (!csa_offs) {
+            free(buf);
+            return ret;
+        }
+        // *csa_offs = <csa offset data>
+    }
+
+    ret = nl80211_send_frame_cmd(interface, freq, buf, 24 + data_len,
+            use_cookie, no_ack, csa_offs, csa_offs_len);
+
+    free(csa_offs);
+    free(buf);
+
+    return ret;
 }
 
 int wifi_drv_set_freq(void *priv, struct hostapd_freq_params *freq)
@@ -6575,6 +7589,7 @@ int wifi_drv_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, u16 reas
     memcpy(mgmt.sa, own_addr, ETH_ALEN);
     memcpy(mgmt.bssid, own_addr, ETH_ALEN);
     mgmt.u.deauth.reason_code = host_to_le16(reason);
+    wifi_hal_info_print("%s:%d: Send drv mlme: client mac:%s reason_code:%d\n", __func__, __LINE__, to_mac_str(addr, mac_str), reason);
 #if HOSTAPD_VERSION >= 210 //2.10
     return wifi_drv_send_mlme(priv, (u8 *) &mgmt,
                                 IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0, 0, 0);
@@ -8789,10 +9804,12 @@ int wifi_hal_purgeScanResult(unsigned int vap_index, unsigned char *sta_mac)
             }
             interface = hash_map_get_next(radio->interface_map, interface);
         }
-        if ((interface != NULL) && (interface->vap_info.vap_mode == wifi_vap_mode_sta) && (interface->u.sta.scan_info_map != NULL)) {
+        if ((interface != NULL) && (interface->scan_info_map != NULL)) {
             key = to_mac_str(sta_mac, sta_mac_str);
-            wifi_hal_dbg_print("%s:%d: clear old ssid entry %s\r\n", __func__, __LINE__, key);
-            hash_map_remove(interface->u.sta.scan_info_map, key);
+            wifi_hal_dbg_print("%s:%d: [SCAN] clear old ssid entry %s\r\n", __func__, __LINE__, key);
+            pthread_mutex_lock(&interface->scan_info_mutex);
+            free(hash_map_remove(interface->scan_info_map, key));
+            pthread_mutex_unlock(&interface->scan_info_mutex);
         } else {
             return RETURN_ERR;
         }
@@ -8927,12 +9944,6 @@ int wifi_drv_set_operstate(void *priv, int state)
         if (nl80211_register_spurious_frames(interface) != 0) {
             wifi_hal_error_print("%s:%d: Failed to register spurious frames\n", __func__, __LINE__);
             return -1;
-        }
-    }
-
-    if (vap->vap_mode == wifi_vap_mode_sta) {
-        if (interface->u.sta.scan_info_map == NULL) {
-            interface->u.sta.scan_info_map = hash_map_create();
         }
     }
 
@@ -9414,6 +10425,27 @@ int wifi_drv_sync_done(void* priv)
         return 0;
     }
 }
+
+#ifdef CONFIG_USE_HOSTAP_BTM_PATCH
+int wifi_drv_get_vap_measurements(void *priv, struct intel_vendor_vap_info *vap_info)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    return platform_get_vap_measurements(priv, vap_info);
+}
+
+int wifi_drv_get_radio_info(void* priv, struct intel_vendor_radio_info *radio_info)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    return platform_get_radio_info(priv, radio_info);
+}
+
+int wifi_drv_get_sta_measurements(void* priv, const u8 *sta_addr, struct intel_vendor_sta_info *sta_info)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    return platform_get_sta_measurements(priv, sta_addr, sta_info);
+}
+#endif // CONFIG_USE_HOSTAP_BTM_PATCH
+
 #endif
 
 int wifi_drv_set_txpower(void* priv, uint txpower)
@@ -9583,6 +10615,11 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .sync_done = wifi_drv_sync_done,
     .get_aid = wifi_drv_get_aid,
     .free_aid = wifi_drv_free_aid,
+#ifdef CONFIG_USE_HOSTAP_BTM_PATCH
+    /* RRM/BTM support*/
+    .get_vap_measurements = wifi_drv_get_vap_measurements,
+    .get_radio_info = wifi_drv_get_radio_info,
+    .get_sta_measurements = wifi_drv_get_sta_measurements,
+#endif // CONFIG_USE_HOSTAP_BTM_PATCH
 #endif // CONFIG_VENDOR_COMMANDS
 };
-

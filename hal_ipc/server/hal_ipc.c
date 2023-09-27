@@ -876,7 +876,7 @@ int rdk_hal_ipc_exec(hal_ipc_node_t *p_ipc_node, hal_ipc_processor_desc_t *desc)
         nbytes = 0;
         target_bytes = 0;
 
-        while (target_bytes < desc->len) {
+        while (target_bytes < sizeof(hal_ipc_processor_desc_t)) {
             if ((nbytes = send(cli_sock, tmp, ((sizeof(hal_ipc_processor_desc_t) - target_bytes) > max_size) ? max_size : (sizeof(hal_ipc_processor_desc_t) - target_bytes), 0)) == -1) {
                 wifi_hal_error_print("%s:%d:sending desc in chunks failed err: %d\n", __func__, __LINE__, errno);
                 close(cli_sock);
