@@ -791,6 +791,29 @@ BOOL is_wifi_hal_vap_hotspot_from_interfacename(char *interface_name)
     return false;
 }
 
+BOOL is_wifi_hal_6g_radio_from_interfacename(char *interface_name)
+{
+    unsigned char index = 0;
+    wifi_radio_info_t *radio;
+
+    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+        if (strcmp(interface_index_map[index].interface_name, interface_name) == 0) {
+            radio = get_radio_by_rdk_index(interface_index_map[index].rdk_radio_index);
+            if (radio == NULL) {
+                wifi_hal_error_print("%s:%d:Could not find radio index:%d\n", __func__, __LINE__,
+                                        interface_index_map[index].rdk_radio_index);
+            } else if (radio->oper_param.band == WIFI_FREQUENCY_6_BAND) {
+                return true;
+            } else {
+                wifi_hal_info_print("%s:%d:radio index:%d interface_name:%s band:%d\n", __func__, __LINE__,
+                                        interface_index_map[index].rdk_radio_index, interface_name, radio->oper_param.band);
+            }
+            break;
+        }
+    }
+    return false;
+}
+
 BOOL is_wifi_hal_vap_hotspot_open(UINT ap_index)
 {
     unsigned char index = 0;

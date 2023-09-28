@@ -753,6 +753,8 @@ BOOL is_wifi_hal_vap_lnf_radius(UINT ap_index);
 BOOL is_wifi_hal_vap_mesh_sta(UINT ap_index);
 BOOL is_wifi_hal_vap_hotspot_from_interfacename(char *interface_name);
 
+BOOL is_wifi_hal_6g_radio_from_interfacename(char *interface_name);
+
 int nvram_get_current_password(char *l_password, int vap_index);
 int nvram_get_current_ssid(char *l_ssid, int vap_index);
 int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm);

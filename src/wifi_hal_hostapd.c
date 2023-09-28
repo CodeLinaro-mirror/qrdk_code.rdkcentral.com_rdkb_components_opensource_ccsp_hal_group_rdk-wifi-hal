@@ -432,7 +432,13 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             conf->wpa_key_mgmt = WPA_KEY_MGMT_SAE;
             conf->auth_algs = WPA_AUTH_ALG_SAE;
 #if HOSTAPD_VERSION >= 210 //2.10
-            conf->sae_pwe = 1;  /* 0 = Hunt-and-Peck, 1 = Hash-to-Element, 2 = both */
+            if (is_wifi_hal_6g_radio_from_interfacename(conf->iface) == true) {
+                conf->sae_pwe = 1;  /* 0 = Hunt-and-Peck, 1 = Hash-to-Element, 2 = both */
+                wifi_hal_info_print("%s:%d: interface_name:%s sae_pwe:%d\n",
+                       __func__, __LINE__, conf->iface, conf->sae_pwe);
+            } else {
+                conf->sae_pwe = 0;
+            }
 #endif
             break;
         case wifi_security_mode_wpa3_enterprise:
