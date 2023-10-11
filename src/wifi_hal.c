@@ -724,6 +724,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
     platform_pre_create_vap_t pre_set_vap_params_fn;
     platform_create_vap_t set_vap_params_fn;
     unsigned int i;
+    char msg[2048];
 #ifdef CMXB7_PORT
     int set_acl = 0;
 #else
@@ -759,6 +760,13 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 
         wifi_hal_info_print("%s:%d: vap index:%d create vap\n", __func__, __LINE__,
             vap->vap_index);
+
+        if (vap->vap_mode == wifi_vap_mode_ap) {
+            if (validate_wifi_interface_vap_info_params(vap, msg, sizeof(msg)) != RETURN_OK) {
+                wifi_hal_error_print("%s:%d:Failed to validate interface vap_info params for vap_index: %d on radio index: %d. %s\n", __func__, __LINE__, vap->vap_index, index, msg);
+                return WIFI_HAL_INVALID_ARGUMENTS;
+            }
+        }
 
         interface = get_interface_by_vap_index(vap->vap_index);
         if (interface == NULL) {

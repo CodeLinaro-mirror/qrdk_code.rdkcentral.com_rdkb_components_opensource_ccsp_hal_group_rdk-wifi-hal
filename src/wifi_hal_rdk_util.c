@@ -296,3 +296,96 @@ int validate_radio_operation_param(wifi_radio_operationParam_t *param)
     }
     return RETURN_OK;
 }
+
+int validate_wifi_interface_vap_info_params(wifi_vap_info_t *vap_info, char *msg, int len)
+{
+    wifi_front_haul_bss_t *bss_info = &vap_info->u.bss_info;
+    int ret = RETURN_OK;
+    memset(msg, 0, len);
+
+    // vap_info values
+    if (bss_info->enabled > 1) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " enabled: %d", bss_info->enabled);
+    }
+    if (bss_info->ssid[0] == 0) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " ssid is NULL");
+    }
+    if (bss_info->showSsid > 1) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " showSsid: %d", bss_info->showSsid);
+    }
+
+    // security parameter values
+    if (bss_info->security.mode <= 0 || bss_info->security.mode > wifi_security_mode_enhanced_open ||
+            (bss_info->security.mode &(bss_info->security.mode - 1)) != 0) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " security mode: %d", bss_info->security.mode);
+    }
+    else if (bss_info->security.mode != wifi_security_mode_none && bss_info->security.mode != wifi_security_mode_enhanced_open && 
+            bss_info->security.u.key.key[0] == 0) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " security key is NULL for security mode: %d", bss_info->security.mode);
+    }
+
+    switch (bss_info->security.encr) {
+    case wifi_encryption_none:
+    case wifi_encryption_tkip:
+    case wifi_encryption_aes:
+    case wifi_encryption_aes_tkip:
+        break;
+    default:
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " security encr: %d", bss_info->security.encr);
+        break;
+    }
+
+#if defined(WIFI_HAL_VERSION_3)
+    switch (bss_info->security.mfp) {
+    case wifi_mfp_cfg_disabled:
+    case wifi_mfp_cfg_optional:
+    case wifi_mfp_cfg_required:
+        break;
+    default:
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " security mfp: %d", bss_info->security.mfp);
+        break;
+    }
+#endif
+
+    // interworking parameter values
+    if (bss_info->interworking.interworking.interworkingEnabled > 1) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " interworkingEnabled: %d", bss_info->interworking.interworking.interworkingEnabled);
+    }
+    // accessNetworkType possible values are: 0 - Private network; 1 - Private network with guest access; 2 - Chargeable public network; 3 - Free public network; 4 - Personal device network; 5 - Emergency services only network; 6-13 - Reserved; 14 - Test or experimental; 15 - Wildcard
+    if (!((bss_info->interworking.interworking.accessNetworkType < 6) ||
+            ((bss_info->interworking.interworking.accessNetworkType > 13) && (bss_info->interworking.interworking.accessNetworkType < 16)))) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " accessNetworkType: %d", bss_info->interworking.interworking.accessNetworkType);
+    }
+    if (bss_info->interworking.interworking.internetAvailable > 1) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " internetAvailable: %d", bss_info->interworking.interworking.internetAvailable);
+    }
+
+    // wps values
+    if (bss_info->wps.enable > 1) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " wps enable: %d", bss_info->wps.enable);
+    }
+    if (bss_info->wps.enable == true) {
+        if (bss_info->wps.methods <= 0 || bss_info->wps.methods > WIFI_ONBOARDINGMETHODS_EASYCONNECT ||
+                (bss_info->wps.methods &(bss_info->wps.methods - 1)) != 0) {
+            ret = RETURN_ERR;
+            snprintf(msg + strlen(msg), len - strlen(msg), " wps method: %d", bss_info->wps.methods);
+        }
+        else if (bss_info->wps.methods == WIFI_ONBOARDINGMETHODS_PIN && bss_info->wps.pin[0] == 0) {
+            ret = RETURN_ERR;
+            snprintf(msg + strlen(msg), len - strlen(msg), " wps pin is NULL");
+        }
+    }
+
+    return ret;
+}
