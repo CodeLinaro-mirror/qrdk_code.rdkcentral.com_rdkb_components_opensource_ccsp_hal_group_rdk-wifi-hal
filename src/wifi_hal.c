@@ -272,9 +272,13 @@ INT wifi_hal_init()
     for (i = 0; i < g_wifi_hal.num_radios; i++) {
         wifi_interface_info_t *interface;
         radio = get_radio_by_rdk_index(i);
+        update_hostap_config_params(radio);
         interface = hash_map_get_first(radio->interface_map);
+
         while (interface != NULL) {
             update_hostap_data(interface);
+            update_hostap_iface(interface);
+            update_hostap_iface_flags(interface);
             init_hostap_hw_features(interface);
             interface = hash_map_get_next(radio->interface_map, interface);
         }
@@ -424,6 +428,10 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
     wifi_radio_operationParam_t old_operationParam;
     platform_set_radio_pre_init_t set_radio_pre_init_fn;
 
+#ifdef CMXB7_PORT
+    int dfs_start_chan = 52, dfs_end_chan = 144;
+#endif
+
     RADIO_INDEX_ASSERT(index);
     NULL_PTR_ASSERT(operationParam);
 
@@ -439,7 +447,7 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
 
     operationParam->op_class = op_class;
 
-    wifi_hal_dbg_print("%s:%d:Index:%d Country: %d, Channel: %d, Op Class:%d\n",
+    wifi_hal_info_print("%s:%d:Index:%d Country: %d, Channel: %d, Op Class:%d\n",
         __func__, __LINE__, index, operationParam->countryCode, operationParam->channel, operationParam->op_class);
 
     radio = get_radio_by_rdk_index(index);
@@ -553,14 +561,69 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         goto Exit;
     }
 
-    if (radio->configured && radio->oper_param.enable && (radio->oper_param.channel != operationParam->channel || radio->oper_param.channelWidth != operationParam->channelWidth)) {
-        radio->oper_param.channel = operationParam->channel;
-        radio->oper_param.channelWidth = operationParam->channelWidth;
-        radio->oper_param.op_class = operationParam->op_class;
-        radio->oper_param.autoChannelEnabled = operationParam->autoChannelEnabled;
-        if (memcmp((unsigned char *)&radio->oper_param, (unsigned char *)operationParam, sizeof(wifi_radio_operationParam_t)) == 0) {
-            wifi_hal_dbg_print("%s:%d:Switch channel on radio index:%d\n", __func__, __LINE__, index);
+#ifdef CMXB7_PORT
+    if( primary_interface->u.ap.iface.cac_started && ((operationParam->channel >= dfs_start_chan) && (operationParam->channel <= dfs_end_chan)) && (radio->oper_param.channel == operationParam->channel) &&
+      ( radio->oper_param.channelWidth == operationParam->channelWidth ) ) {
+        wifi_hal_info_print("%s:%d: Setting  primary interface with channel:%u \n", __func__, __LINE__, radio->oper_param.channel);
 
+        if (memcmp((unsigned char *)&radio->oper_param, (unsigned char *)operationParam, sizeof(wifi_radio_operationParam_t)) != 0) {
+            wifi_hal_error_print("%s:%d: CAC is running for DFS Channel:%u. Wait for CAC to be over \n", __func__, __LINE__, operationParam->channel);
+            return RETURN_ERR;
+        }
+
+        if( set_freq_and_interface_enable(primary_interface, radio) ) {
+            goto reload_config;
+        }
+        goto Exit;
+    }
+#endif
+
+    if ( radio->configured && radio->oper_param.enable && (radio->oper_param.channel != operationParam->channel || radio->oper_param.channelWidth != operationParam->channelWidth) ) {
+        radio->oper_param.channel = operationParam->channel;
+        radio->oper_param.op_class = operationParam->op_class;
+        radio->oper_param.channelWidth = operationParam->channelWidth;
+        radio->oper_param.autoChannelEnabled = operationParam->autoChannelEnabled;
+        radio->oper_param.DfsEnabledBootup = operationParam->DfsEnabledBootup;
+        radio->oper_param.DfsEnabled = operationParam->DfsEnabled;
+#ifdef CMXB7_PORT
+        if( ((radio->oper_param.band == WIFI_FREQUENCY_5_BAND) || (radio->oper_param.band == WIFI_FREQUENCY_5L_BAND) || (radio->oper_param.band == WIFI_FREQUENCY_5H_BAND))) {
+            if( !primary_interface->u.ap.iface.cac_started && ((operationParam->channel >= dfs_start_chan && operationParam->channel <= dfs_end_chan) || (operationParam->channelWidth == WIFI_CHANNELBANDWIDTH_160MHZ)) ) {
+                wifi_hal_info_print("%s:%d: Starting CAC for DFS Channel:%u \n", __func__, __LINE__, operationParam->channel );
+                if(nl80211_start_dfs_cac(radio)) {
+                    wifi_hal_error_print("%s:%d: Error starting CAC \n", __func__, __LINE__);
+                    goto reload_config;
+                }
+               goto Exit;
+            }
+
+            if( primary_interface->u.ap.iface.cac_started ) {
+                int cac_start = 0;
+                pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+                primary_interface->u.ap.iface.cac_started = cac_start;
+                pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+                if(primary_interface->u.ap.iface.dfs_cac_ms)
+                    reenable_prim_interface(radio);
+
+                if( !(operationParam->channel >= dfs_start_chan && operationParam->channel <= dfs_end_chan) && !(operationParam->channelWidth == WIFI_CHANNELBANDWIDTH_160MHZ) ) {
+                    wifi_hal_info_print("%s:%d: Setting channel:%u on 5GHz Radio\n", __func__, __LINE__, radio->oper_param.channel);
+                    if( set_freq_and_interface_enable(primary_interface, radio) ) {
+                        goto reload_config;
+                    }
+                    goto Exit;
+                }
+
+                wifi_hal_info_print("%s:%d: Starting CAC for DFS Channel:%u \n", __func__, __LINE__, operationParam->channel );
+                if(nl80211_start_dfs_cac(radio)) {
+                    wifi_hal_error_print("%s:%d: Error starting CAC \n", __func__, __LINE__);
+                    goto reload_config;
+                }
+                goto Exit;
+            }
+        }
+#endif
+        if (memcmp((unsigned char *)&radio->oper_param, (unsigned char *)operationParam, sizeof(wifi_radio_operationParam_t)) == 0) {
+            wifi_hal_dbg_print("%s:%d: Switch channel on radio index:%d\n", __func__, __LINE__, index);
             update_hostap_config_params(radio);
             if (nl80211_switch_channel(radio) == -1) {
                 wifi_hal_error_print("%s:%d: Error switching channel\n", __func__, __LINE__);

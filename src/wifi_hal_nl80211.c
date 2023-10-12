@@ -45,6 +45,7 @@
 #include "driver_nl80211.h"
 #include "ieee802_11.h"
 #include "ap/sta_info.h"
+#include "ap/dfs.h"
 #include <sys/wait.h>
 
 #define OVS_MODULE "/sys/module/openvswitch"
@@ -4089,6 +4090,20 @@ static int phy_info_handler(struct nl_msg *msg, void *arg)
         return NL_OK;
     }
 
+#ifdef CMXB7_PORT
+    if (tb_msg[NL80211_ATTR_INTERFACE_COMBINATIONS])
+    {
+        struct nlattr *nl_combi;
+        int rem_combi;
+
+        nla_for_each_nested(nl_combi, tb_msg[NL80211_ATTR_INTERFACE_COMBINATIONS], rem_combi)
+        {
+                if ( wiphy_info_iface_comb_process(radio, nl_combi) > 0 )
+                        break;
+        }
+    }
+#endif
+
     wifi_hal_dbg_print("%s:%d: wiphy index:%d name:%s\n", __func__, __LINE__, radio->index, radio->name);
     if (!tb_msg[NL80211_ATTR_WIPHY_BANDS])
         return NL_SKIP;
@@ -4992,7 +5007,6 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
     csa_settings.freq_params.center_freq2 = 0;
     csa_settings.freq_params.bandwidth = bandwidth;
 
-
     interface = hash_map_get_first(radio->interface_map);
 
     while (interface != NULL) {
@@ -5002,6 +5016,8 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
             hostapd_set_oper_centr_freq_seg1_idx(interface->u.ap.hapd.iconf, 0);
             hostapd_set_oper_centr_freq_seg0_idx(interface->u.ap.hapd.iconf, seg0);
             interface->u.ap.hapd.iface->conf->secondary_channel = sec_chan_offset;
+            interface->u.ap.hapd.iface->conf->channel = param->channel;
+            interface->u.ap.hapd.iface->freq = freq;
 
             switch (param->channelWidth) {
             case WIFI_CHANNELBANDWIDTH_20MHZ:
@@ -7351,7 +7367,29 @@ int wifi_drv_stop_ap(void *priv)
 
 int wifi_drv_start_radar_detection(void *priv, struct hostapd_freq_params *freq)
 {
-    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    struct nl_msg *msg;
+    int ret = -1;
+    wifi_interface_info_t *interface;
+    interface = (wifi_interface_info_t *)priv;
+
+    wifi_hal_info_print("%s nl80211: Start radar detection (CAC) %d MHz (ht_enabled=%d, vht_enabled=%d, he_enabled=%d, bandwidth=%d MHz, cf1=%d MHz, cf2=%d MHz)",
+             __func__, freq->freq, freq->ht_enabled, freq->vht_enabled, freq->he_enabled,
+                         freq->bandwidth, freq->center_freq1, freq->center_freq2);
+
+    if (!(msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id,interface, 0, NL80211_CMD_RADAR_DETECT)) ||
+        nl80211_put_freq_params(msg, freq) < 0) {
+        nlmsg_free(msg);
+        wifi_hal_error_print("%s nl80211: Failed to set nl80211 radar msg \n", __FUNCTION__);
+        return -1;
+    }
+
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
+    if (ret != 0) {
+        wifi_hal_error_print("%s Failed to start radar detection: "
+                         "%d (%s) \n", __FUNCTION__, ret, strerror(-ret));
+        return -1;
+    }
+
     return 0;
 }
 
@@ -7535,10 +7573,37 @@ int wifi_drv_send_action(void *priv,
     return ret;
 }
 
+static int nl80211_set_channel(wifi_interface_info_t *interface,
+                               struct hostapd_freq_params *freq, int set_chan)
+{
+    struct nl_msg *msg;
+    int ret;
+
+    wifi_hal_info_print("nl80211: Set freq %d (ht_enabled=%d vht_enabled=%d, he_enabled=%d, bandwidth=%d MHz, " \
+           "cf1=%d MHz, cf2=%d MHz)", freq->freq, freq->ht_enabled, freq->vht_enabled, freq->he_enabled, freq->bandwidth,
+           freq->center_freq1, freq->center_freq2);
+
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, set_chan ? NL80211_CMD_SET_CHANNEL : NL80211_CMD_SET_WIPHY);
+    if (!msg || nl80211_put_freq_params(msg, freq) < 0) {
+        wifi_hal_error_print("%s:%d nl80211_put_freq_params failed \n", __func__, __LINE__);
+        nlmsg_free(msg);
+        return -1;
+    }
+
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
+    if (ret == 0) {
+        interface->u.ap.iface.freq = freq->freq;
+        return 0;
+    }
+    wifi_hal_error_print("nl80211: Failed to set channel (freq=%d): "
+                    "%d (%s) \n", freq->freq, ret, strerror(-ret));
+    return -1;
+}
+
 int wifi_drv_set_freq(void *priv, struct hostapd_freq_params *freq)
 {
-    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
-    return 0;
+    wifi_interface_info_t *interface = (wifi_interface_info_t *) priv;
+    return nl80211_set_channel(interface, freq, 0);
 }
 
 int wifi_drv_read_sta_data(void *priv,
@@ -10849,6 +10914,540 @@ int wifi_drv_commit(void *priv)
     return 0;
 }
 
+#ifdef CMXB7_PORT
+//Selects a Non-DFS Channel from the list of available channels
+short get_non_dfs_chan(wifi_interface_info_t *interface, u8 *oper_centr_freq_seg0_idx, u8 *oper_centr_freq_seg1_idx,
+                                              int *secondary_channel)
+{
+    struct hostapd_channel_data *chan;
+    enum dfs_channel_type channel_type = DFS_AVAILABLE;
+
+    chan = dfs_get_valid_channel(&interface->u.ap.iface, secondary_channel,
+                                    oper_centr_freq_seg0_idx,
+                                    oper_centr_freq_seg1_idx,
+                                    channel_type);
+
+    wifi_hal_info_print("%s:%d Selected non-dfs channel:%u \n", __FUNCTION__, __LINE__, chan->chan);
+
+    return chan->chan;
+}
+
+//To set a channel in the primary interface of the radio
+int prim_interface_set_freq(wifi_radio_info_t *radio, wifi_interface_info_t *interface, int freq, u8 channel, int sec_chan_offset, int ht_enabled, int bw, int cf1, char *country)
+{
+    wifi_radio_operationParam_t *param;
+    int res = 0;
+    u8 seg0;
+    cf1 = freq;
+
+    param = &radio->oper_param;
+
+    switch (bw) {
+        case WIFI_CHANNELBANDWIDTH_20MHZ:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
+            break;
+
+        case WIFI_CHANNELBANDWIDTH_40MHZ:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
+            cf1 = freq + sec_chan_offset*10;
+            break;
+
+        case WIFI_CHANNELBANDWIDTH_80MHZ:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_80MHZ);
+            cf1 = get_bw80_center_freq(param, country);
+            break;
+
+        case WIFI_CHANNELBANDWIDTH_160MHZ:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_160MHZ);
+            cf1 = get_bw160_center_freq(param, country);
+            break;
+
+        default:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
+            break;
+    }
+
+    ieee80211_freq_to_chan(cf1, &seg0);
+
+    wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d sec_chan:%d radio_index:%u channel:%u bw:%d ht_enabled:%d \n", __func__, __LINE__,
+                        interface->name, freq, cf1, sec_chan_offset, radio->index, channel, bw, ht_enabled);
+
+    interface->u.ap.iface.freq = freq;
+    hostapd_set_oper_centr_freq_seg1_idx(interface->u.ap.hapd.iconf, 0);
+    hostapd_set_oper_centr_freq_seg0_idx(interface->u.ap.hapd.iconf, seg0);
+
+    res = hostapd_set_freq(&interface->u.ap.hapd, interface->u.ap.hapd.iconf->hw_mode, freq,
+                channel,
+                interface->u.ap.hapd.iconf->enable_edmg,
+                interface->u.ap.hapd.iconf->edmg_channel,
+                ht_enabled,
+                interface->u.ap.hapd.iconf->ieee80211ac,
+                interface->u.ap.hapd.iconf->ieee80211ax,
+                interface->u.ap.hapd.iconf->ieee80211be,
+                sec_chan_offset,
+                hostapd_get_oper_chwidth(interface->u.ap.hapd.iconf),
+                hostapd_get_oper_centr_freq_seg0_idx(
+                interface->u.ap.hapd.iconf),
+                hostapd_get_oper_centr_freq_seg1_idx(
+                interface->u.ap.hapd.iconf));
+
+    if(res) {
+        wifi_hal_error_print("%s:%d hostapd_set_freq failed\n",__FUNCTION__, __LINE__);
+    } else{
+        wifi_hal_info_print("%s:%d hostapd_set_freq succeeded for freq:%d \n",__FUNCTION__, __LINE__, freq);
+    }
+
+    return res;
+}
+
+//To enable vap interfaces after CAC Finish/Abort
+int nl80211_interface_reenable(wifi_radio_info_t *radio, int freq)
+{
+    wifi_interface_info_t *dfs_interface;
+
+    dfs_interface = hash_map_get_first(radio->interface_map);
+
+    while(dfs_interface != NULL) {
+        if(dfs_interface->bss_started && !dfs_interface->interface_status) {
+            if(nl80211_interface_enable(dfs_interface->name, true)) {
+                hostapd_set_state(&dfs_interface->u.ap.iface, HAPD_IFACE_DISABLED);
+            } else {
+                hostapd_set_state(&dfs_interface->u.ap.iface, HAPD_IFACE_ENABLED);
+            }
+
+            dfs_interface->u.ap.hapd.iface->freq = freq;
+            dfs_interface->u.ap.hapd.reenable_beacon = 1;
+            pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+            if(ieee802_11_update_beacons(&dfs_interface->u.ap.iface)) {
+                wifi_hal_error_print("%s:%d ieee802_11_update_beacons Failed\n", __func__, __LINE__);
+            }
+            pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+            dfs_interface->u.ap.hapd.reenable_beacon = 0;
+            pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+            if(ieee802_11_update_beacons(&dfs_interface->u.ap.iface)) {
+                wifi_hal_error_print("%s:%d ieee802_11_update_beacons Failed for SET_BEACON\n", __func__, __LINE__);
+            }
+            pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+            if(NULL != dfs_interface->u.ap.iface.current_mode) {
+                wifi_hal_error_print("%s:%d current_mode set for interface:%s \n", __FUNCTION__, __LINE__, dfs_interface->name);
+            }
+        }
+        dfs_interface = hash_map_get_next(radio->interface_map, dfs_interface);
+    }
+    dfs_interface = NULL;
+
+    return 0;
+}
+
+//To Notify OneWiFi about channel change
+int dfs_chan_change_event(int radio_index, u8 channel, int bw, u8 op_class) {
+    wifi_channel_change_event_t radio_channel_param;
+    wifi_device_callbacks_t *callbacks;
+
+    callbacks = get_hal_device_callbacks();
+    memset(&radio_channel_param, 0, sizeof(radio_channel_param));
+
+    if ((callbacks != NULL) && (callbacks->channel_change_event_callback)) {
+        radio_channel_param.radioIndex = radio_index;
+        radio_channel_param.event = WIFI_EVENT_CHANNELS_CHANGED;
+        radio_channel_param.channel = channel;
+        radio_channel_param.channelWidth = bw;
+        radio_channel_param.op_class = op_class;
+        callbacks->channel_change_event_callback(radio_channel_param);
+    }
+
+    return 0;
+}
+#endif
+
+//To Disable and enable primary interface of the radio
+int reenable_prim_interface(wifi_radio_info_t *radio) {
+    wifi_interface_info_t *prim_interface;
+
+    if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_UPDATE_WIPHY_ON_PRIMARY) {
+        prim_interface = get_primary_interface(radio);
+    }
+    else {
+        prim_interface = get_private_vap_interface(radio);
+    }
+
+    if(prim_interface == NULL) {
+        wifi_hal_error_print("%s prim_interface is NULL\n", __FUNCTION__);
+        return RETURN_ERR;
+    }
+
+    nl80211_enable_ap(prim_interface, false);
+    nl80211_interface_enable(prim_interface->name, false);
+    wifi_hal_info_print("%s Interface %s is down\n", __FUNCTION__, prim_interface->name);
+
+    nl80211_interface_enable(prim_interface->name, true);
+    wifi_hal_info_print("%s Interface %s is added\n", __FUNCTION__, prim_interface->name);
+
+    return 0;
+}
+
+//Initiates the call to start CAC. Takes 1 min for CAC to complete
+int nl80211_start_dfs_cac(wifi_radio_info_t *radio)
+{
+#ifdef CMXB7_PORT
+    wifi_interface_info_t *interface, *dfs_interface;
+    int sec_chan_offset = 0, freq = 5180, freq1 = -1;
+    char country[8];
+    u8 seg0 = 0, seg1 = 0;
+    int res = 0;
+    wifi_radio_operationParam_t *param, radio_param;
+
+    param = &radio->oper_param;
+    get_coutry_str_from_code(radio->oper_param.countryCode, country);
+    freq = ieee80211_chan_to_freq(country, radio->oper_param.op_class, radio->oper_param.channel);
+    freq1 = freq;
+    sec_chan_offset = get_sec_channel_offset(radio, freq);
+
+    if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_UPDATE_WIPHY_ON_PRIMARY) {
+        interface = get_primary_interface(radio);
+    }
+    else {
+        interface = get_private_vap_interface(radio);
+    }
+
+    if(interface == NULL) {
+        wifi_hal_error_print("%s:%d Primary interface is NULL \n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    switch (radio->oper_param.channelWidth) {
+        case WIFI_CHANNELBANDWIDTH_20MHZ:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
+            break;
+
+        case WIFI_CHANNELBANDWIDTH_40MHZ:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
+            freq1 = freq + sec_chan_offset*10;
+            break;
+
+        case WIFI_CHANNELBANDWIDTH_80MHZ:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_80MHZ);
+            freq1 = get_bw80_center_freq(param, country);
+            break;
+
+        case WIFI_CHANNELBANDWIDTH_160MHZ:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_160MHZ);
+            freq1 = get_bw160_center_freq(param, country);
+            break;
+
+        default:
+            hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
+            break;
+    }
+
+    if (freq1 == -1) {
+        wifi_hal_error_print("%s:%d - No center frequency found\n", __func__, __LINE__);
+        return -1;
+    }
+
+    ieee80211_freq_to_chan(freq1, &seg0);
+
+    interface->u.ap.iface.freq = freq;
+    interface->u.ap.hapd.iface->conf->secondary_channel = sec_chan_offset;
+
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    hostapd_set_oper_centr_freq_seg1_idx(interface->u.ap.hapd.iconf, seg1);
+    hostapd_set_oper_centr_freq_seg0_idx(interface->u.ap.hapd.iconf, seg0);
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    wifi_hal_info_print("%s:%d iface_freq:%d freq:%d freq1:%d chan:%u seg0:%u sec_chan_offset:%d opclass:%u \n",__FUNCTION__, __LINE__, interface->u.ap.iface.freq, freq, freq1,
+                         radio->oper_param.channel, seg0, sec_chan_offset, radio->oper_param.op_class);
+
+    update_hostap_iface(interface);
+
+    dfs_interface = hash_map_get_first(radio->interface_map);
+    while(dfs_interface != NULL) {
+        if ( dfs_interface->bss_started && dfs_interface->vap_initialized) {
+            nl80211_enable_ap(interface, false);
+            pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+            hostapd_bss_deinit_no_free(&interface->u.ap.hapd);
+            hostapd_free_hapd_data(&interface->u.ap.hapd);
+            if (interface->u.ap.hapd.conf != NULL && interface->u.ap.hapd.conf->ssid.wpa_psk != NULL && !interface->u.ap.hapd.conf->ssid.wpa_psk->next)
+                hostapd_config_clear_wpa_psk(&interface->u.ap.hapd.conf->ssid.wpa_psk);
+            pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+            res = nl80211_interface_enable(dfs_interface->name, false);
+            if(!res) {
+                hostapd_set_state(&dfs_interface->u.ap.iface, HAPD_IFACE_DISABLED);
+                wifi_hal_info_print("%s:%d interface:%s Disabled for CAC \n",__FUNCTION__, __LINE__, dfs_interface->name);
+            }
+            else {
+                wifi_hal_error_print("%s:%d Could not disable interface:%s\n",__FUNCTION__, __LINE__, dfs_interface->name);
+            }
+        }
+        dfs_interface = hash_map_get_next(radio->interface_map, dfs_interface);
+    }
+    dfs_interface = NULL;
+
+    update_hostap_config_params(radio);
+    res = hostapd_handle_dfs(&interface->u.ap.iface);
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    interface->u.ap.iface.cac_started = 1;
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    if(res == 0) {
+        wifi_hal_info_print("nl80211-%s:%d hostapd_handle_dfs success \n", __func__, __LINE__);
+        return RETURN_OK;
+    } else {
+        wifi_hal_error_print("nl80211-%s:%d hostapd_handle_dfs Failed \n", __func__, __LINE__);
+        goto Fail;
+    }
+
+Fail:
+    radio_param = radio->oper_param;
+    radio_param.channel = get_non_dfs_chan(interface, &seg0, &seg1, &sec_chan_offset);
+
+    wifi_hal_info_print("Radio will switch to a new channel %d seg0:%u seg1:%u sec_chan_offset:%d \n", radio_param.channel, seg0, seg1, sec_chan_offset);
+    if( wifi_hal_setRadioOperatingParameters(interface->vap_info.radio_index, &radio_param) ) {
+        wifi_hal_error_print("nl80211-%s:%d wifi_hal_setRadioOperatingParameters Failed \n", __func__, __LINE__);
+    }
+
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    interface->u.ap.iface.cac_started = 0;
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+#endif
+    return RETURN_ERR;
+}
+
+int set_freq_and_interface_enable(wifi_interface_info_t *interface, wifi_radio_info_t *radio) {
+#ifdef CMXB7_PORT
+    int sec_chan_offset = 0, freq = 5180, cf1 = 0, ht_enabled = 0;
+    char country[8];
+
+    get_coutry_str_from_code(radio->oper_param.countryCode, country);
+    freq = ieee80211_chan_to_freq(country, radio->oper_param.op_class, radio->oper_param.channel);
+    sec_chan_offset = get_sec_channel_offset(radio, freq);
+
+    ht_enabled = radio->iconf.ieee80211n;
+    interface->u.ap.hapd.iface->conf->channel = radio->oper_param.channel;
+    interface->u.ap.hapd.iface->freq = freq;
+
+    wifi_hal_info_print("%s:%d name:%s freq:%d sec_chan:%d bandwidth:%d chan:%u \n", __func__, __LINE__,
+            interface->name, freq, sec_chan_offset, radio->oper_param.channelWidth, radio->oper_param.channel);
+
+    update_hostap_config_params(radio);
+    if(( prim_interface_set_freq(radio, interface, freq, radio->oper_param.channel, sec_chan_offset, ht_enabled, radio->oper_param.channelWidth, cf1, country) )) {
+        wifi_hal_error_print("nl80211-%s:%d prim_interface_set_freq Failed \n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    if ( nl80211_interface_reenable(radio, freq) ) {
+        wifi_hal_error_print("nl80211-%s:%d nl80211_interface_reenable Failed \n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    dfs_chan_change_event(interface->vap_info.radio_index, radio->oper_param.channel, radio->oper_param.channelWidth, radio->oper_param.op_class);
+#endif
+    return RETURN_OK;
+}
+
+//To notify hostapd about CAC start
+int nl80211_dfs_cac_started(wifi_interface_info_t *interface, int freq, int ht_enabled,
+                               int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
+{
+    wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d cf2:%d sec_chan:%d bandwidth:%d bw:%d ht_enabled:%d \n", __func__, __LINE__,
+                interface->name, freq, cf1, cf2, sec_chan_offset, bandwidth, bw, ht_enabled);
+
+#ifdef CMXB7_PORT
+    hostapd_dfs_start_cac(&interface->u.ap.iface, freq, ht_enabled, sec_chan_offset, bw, cf1, cf2);
+#endif
+    return 0;
+}
+
+//In case CAC is aborted, Non DFS Channel will be selected and set. Also enables vap interface.
+int nl80211_dfs_radar_cac_aborted(wifi_interface_info_t *interface, int freq, int ht_enabled,
+                               int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
+{
+#ifdef CMXB7_PORT
+    wifi_radio_info_t *radio;
+    wifi_radio_operationParam_t radio_param;
+    u8 oper_centr_freq_seg0_idx = 0;
+    u8 oper_centr_freq_seg1_idx = 0;
+    char country[8];
+
+    sec_chan_offset = 0; freq = 0;
+    wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d cf2:%d sec_chan:%d bandwidth:%d ht_enabled:%d dfs_cac_ms:%u \n", __func__, __LINE__,
+            interface->name, freq, cf1, cf2, sec_chan_offset, bw, ht_enabled, interface->u.ap.iface.dfs_cac_ms);
+
+    if(!interface->u.ap.iface.cac_started) {
+        return 0;
+    }
+
+    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+
+    radio_param = radio->oper_param;
+    if(bandwidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
+        int Chan_width_80MHz = CHANWIDTH_80MHZ;
+        hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_80MHZ);
+        interface->u.ap.iface.conf->secondary_channel = get_sec_channel_offset(radio, freq);
+    }
+
+    radio_param.channel = get_non_dfs_chan(interface, &oper_centr_freq_seg0_idx, &oper_centr_freq_seg1_idx, &sec_chan_offset);
+    radio_param.channelWidth = bandwidth;
+    interface->u.ap.iface.dfs_cac_ms = 0;
+
+    if(bandwidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
+        wifi_channelBandwidth_t Chan_width_80MHz = WIFI_CHANNELBANDWIDTH_80MHZ;
+        wifi_hal_info_print("nl80211-%s:%d Setting bandwidth as 80MHz \n", __func__, __LINE__);
+        radio_param.channelWidth = Chan_width_80MHz;
+    }
+
+    wifi_hal_info_print("Radio will switch to a new channel %d seg0:%u seg1:%u sec_chan_offset:%d dfs_cac_ms:%u \n", radio_param.channel, oper_centr_freq_seg0_idx, oper_centr_freq_seg1_idx, sec_chan_offset,
+                        interface->u.ap.iface.dfs_cac_ms);
+
+    if( wifi_hal_setRadioOperatingParameters(interface->vap_info.radio_index, &radio_param) ) {
+        wifi_hal_error_print("nl80211-%s:%d wifi_hal_setRadioOperatingParameters Failed \n", __func__, __LINE__);
+    }
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    interface->u.ap.iface.cac_started = 0;
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    if (update_channel_flags() != 0) {
+        wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
+    }
+
+#endif
+    return 0;
+}
+
+//After CAC is finished, DFS Channel is set and vap interfaces are enabled.
+int nl80211_dfs_radar_cac_finished(wifi_interface_info_t *interface, int freq, int ht_enabled,
+                               int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
+{
+#ifdef CMXB7_PORT
+    wifi_radio_info_t *radio;
+    wifi_radio_operationParam_t radio_param;
+    char country[8];
+    u8 channel;
+
+    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+
+    ieee80211_freq_to_chan(freq, &channel);
+    wifi_hal_info_print("%s:%d CAC is Over. Setting chan %u to Driver \n", __func__, __LINE__, channel);
+
+    radio_param = radio->oper_param;
+    radio_param.channel = channel;
+    radio_param.channelWidth = bandwidth;
+
+    if( wifi_hal_setRadioOperatingParameters(interface->vap_info.radio_index, &radio_param) ) {
+        wifi_hal_error_print("nl80211-%s:%d wifi_hal_setRadioOperatingParameters Failed \n", __func__, __LINE__);
+    }
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    interface->u.ap.iface.cac_started = 0;
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    if (update_channel_flags() != 0) {
+        wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
+    }
+#endif
+
+    return 0;
+}
+
+/* Updates hostapd about DFS channel status
+*/
+int nl80211_dfs_pre_cac_expired (wifi_interface_info_t *interface, int freq, int ht_enabled,
+                               int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
+{
+#ifdef CMXB7_PORT
+    wifi_radio_info_t *radio;
+    wifi_radio_operationParam_t radio_param;
+    u8 oper_centr_freq_seg0_idx = 0;
+    u8 oper_centr_freq_seg1_idx = 0;
+    char country[8];
+
+    if (update_channel_flags() != 0) {
+        wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
+    }
+
+    wifi_hal_info_print("%s:%d Pre cac expired for freq:%d \n", __func__, __LINE__, freq);
+#endif
+    return 0;
+}
+
+//Updates hostapd that DFS Channel is available after No Operation Period
+int nl80211_dfs_nop_finished (wifi_interface_info_t *interface, int freq, int ht_enabled,
+                               int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
+{
+    wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d cf2:%d sec_chan:%d bandwidth:%d ht_enabled:%d \n", __func__, __LINE__,
+                interface->name, freq, cf1, cf2, sec_chan_offset, bw, ht_enabled);
+#ifdef CMXB7_PORT
+    if (update_channel_flags() != 0) {
+        wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
+    }
+#endif
+    return 0;
+}
+
+//When radio is operating in a DFS Channel and radar is detected, this function will switch radio to a Non-DFS Channel
+int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int ht_enabled,
+                               int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
+{
+#ifdef CMXB7_PORT
+    wifi_radio_info_t *radio;
+    wifi_radio_operationParam_t radio_param;
+    u8 oper_centr_freq_seg0_idx = 0;
+    u8 oper_centr_freq_seg1_idx = 0;
+    enum dfs_channel_type channel_type = DFS_ANY_CHANNEL;
+    int dfs_start = 52, dfs_end = 144;
+
+    if( strncmp(interface->name, "wlan2", strlen(interface->name)) ) {
+        wifi_hal_info_print("%s:%d iface name is not wlan2 name:%s \n", __FUNCTION__, __LINE__, interface->name);
+        return 0;
+    }
+
+    wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d cf2:%d sec_chan:%d bandwidth:%d ht_enabled:%d \n", __func__, __LINE__,
+                    interface->name, freq, cf1, cf2, sec_chan_offset, bw, ht_enabled);
+
+    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+
+    if(! ( radio->oper_param.channel >= dfs_start ) && ( radio->oper_param.channel <= dfs_end ) ) {
+        wifi_hal_info_print("%s:%d Radio is operating in a non-dfs Channel \n", __FUNCTION__, __LINE__);
+        return 0;
+    }
+
+    if(!interface->u.ap.iface.dfs_cac_ms) {
+        return 0;
+    }
+
+    radio_param = radio->oper_param;
+
+    if(bandwidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
+        int Chan_width_80MHz = CHANWIDTH_80MHZ;
+        hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_80MHZ);
+        interface->u.ap.iface.conf->secondary_channel = get_sec_channel_offset(radio, freq);
+    }
+
+    radio_param.channel = get_non_dfs_chan(interface, &oper_centr_freq_seg0_idx, &oper_centr_freq_seg1_idx, &sec_chan_offset);
+    radio_param.channelWidth = bandwidth;
+    if(bandwidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
+        wifi_channelBandwidth_t Chan_width_80MHz = WIFI_CHANNELBANDWIDTH_80MHZ;
+        wifi_hal_info_print("nl80211-%s:%d Setting bandwidth as 80MHz \n", __func__, __LINE__);
+        radio_param.channelWidth = Chan_width_80MHz;
+    }
+
+    wifi_hal_info_print("Radio will switch to a new channel %d seg0:%u seg1:%u sec_chan_offset:%d \n", radio_param.channel, oper_centr_freq_seg0_idx, oper_centr_freq_seg1_idx, sec_chan_offset);
+
+    if ( wifi_hal_setRadioOperatingParameters(interface->vap_info.radio_index, &radio_param) ) {
+        wifi_hal_error_print("%s %d wifi_hal_setRadioOperatingParameters failed \n", __FUNCTION__, __LINE__);
+    }
+
+    if (update_channel_flags() != 0) {
+        wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
+    }
+
+    dfs_chan_change_event(interface->vap_info.radio_index, radio->oper_param.channel, radio->oper_param.channelWidth, radio->oper_param.op_class);
+#endif
+    return RETURN_OK;
+}
+
 #ifdef CONFIG_VENDOR_COMMANDS
 int wifi_drv_get_aid(void *priv, u16 *aid, const u8 *addr)
 {
@@ -10935,6 +11534,42 @@ int wifi_drv_getApAclDeviceNum(int vap_index, uint *acl_count)
         return 0;
     }
 }
+
+#ifdef CMXB7_PORT
+static int nl80211_set_channel_dfs_state(void *priv,
+                                enum nl80211_dfs_state dfs_state,
+                                int freq, int dfs_time, int dfs_debug)
+{
+    struct nl_msg *msg;
+    int ret = -1;
+    wifi_interface_info_t *interface;
+    interface = (wifi_interface_info_t *)priv;
+
+    if (!(interface->u.ap.iface.drv_flags & WPA_DRIVER_FLAGS_RADAR) ) {
+        wifi_hal_error_print("%s nl80211: Driver does not support radar \n", __FUNCTION__);
+        return RETURN_ERR;
+    }
+
+    if (!(msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id,interface, 0, NL80211_CMD_SET_DFS_STATE)) ||
+        (nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ, freq)) ||
+        (nla_put_u32(msg, NL80211_ATTR_DFS_STATE, dfs_state)) ||
+        (nla_put_u32(msg, NL80211_ATTR_DFS_TIME, dfs_time)) ||
+        (( dfs_debug && nla_put_flag(msg, NL80211_ATTR_DFS_STATE_FORCE)))) {
+        wifi_hal_error_print("%s Set DFS State failed \n", __FUNCTION__);
+        nlmsg_free(msg);
+        return RETURN_ERR;
+    }
+
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
+    if( ret != 0) {
+        wifi_hal_error_print("%s:%d: nl80211 send failed ret=%d (%s)\n", __func__, __LINE__,
+        ret, strerror(-ret));
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+#endif
 
 const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .name = "nl80211",
@@ -11082,4 +11717,7 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
 #endif // CONFIG_USE_HOSTAP_BTM_PATCH
 #endif // CONFIG_VENDOR_COMMANDS
     .radius_eap_failure = wifi_drv_send_radius_eap_failure,
+#ifdef CMXB7_PORT
+    .set_chan_dfs_state = nl80211_set_channel_dfs_state,
+#endif
 };

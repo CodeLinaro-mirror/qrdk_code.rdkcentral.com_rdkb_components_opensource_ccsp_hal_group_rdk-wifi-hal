@@ -37,6 +37,7 @@
 #include <netlink/genl/genl.h>
 #include "wifi_hal.h"
 #include "wifi_hal_priv.h"
+#include "ap/dfs.h"
 
 int no_seq_check(struct nl_msg *msg, void *arg)
 {
@@ -550,8 +551,8 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
     p_prev_channel      = &g_wifi_hal.radio_info[interface->vap_info.radio_index].prev_channel;
     p_prev_channelWidth = &g_wifi_hal.radio_info[interface->vap_info.radio_index].prev_channelWidth;
 
-    wifi_hal_dbg_print("%s:%d: wifi_chan_event_type:%d\n", __func__, __LINE__, wifi_chan_event_type);
-    
+    wifi_hal_dbg_print("%s:%d: wifi_chan_event_type:%d \n", __func__, __LINE__, wifi_chan_event_type);
+
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
     if (wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED && interface->u.ap.hapd.csa_in_progress) {
         hostapd_cleanup_cs_params(&interface->u.ap.hapd);
@@ -685,6 +686,122 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
         callbacks->channel_change_event_callback(radio_channel_param);
     }
 
+}
+
+// This function will handle all DFS Events
+static void nl80211_dfs_radar_event(wifi_interface_info_t *interface, struct nlattr **tb) {
+#ifdef CMXB7_PORT
+    enum nl80211_radar_event event_type = 0;
+    int freq = 5180, cf1 = 5180, cf2 = 0, bw = 0, ht_enabled = 0, chan_offset = 0, bandwidth = 0;
+
+    if( strncmp(interface->name, "wlan2", sizeof(interface->name)) ) {
+        wifi_hal_info_print("%s:%d name:%s bss_start:%d \n", __func__, __LINE__, interface->name, interface->bss_started);
+        return ;
+    }
+
+    if (!tb[NL80211_ATTR_WIPHY_FREQ] || !tb[NL80211_ATTR_RADAR_EVENT])
+        return;
+
+    if(tb[NL80211_ATTR_WIPHY_FREQ] == NULL) {
+        wifi_hal_dbg_print("%s:%d: channel attribute not present\n", __func__, __LINE__);
+        return;
+    } else {
+        freq = nla_get_u32(tb[NL80211_ATTR_WIPHY_FREQ]);
+    }
+
+    if(tb[NL80211_ATTR_WIPHY_CHANNEL_TYPE]) {
+        chan_offset = 0;
+        ht_enabled = 1;
+        switch(nla_get_u32(tb[NL80211_ATTR_WIPHY_CHANNEL_TYPE]) ) {
+            case NL80211_CHAN_NO_HT:
+                ht_enabled = 0;
+                break;
+
+            case NL80211_CHAN_HT20:
+                break;
+
+            case NL80211_CHAN_HT40PLUS:
+                chan_offset = 1;
+                break;
+
+            case NL80211_CHAN_HT40MINUS:
+                chan_offset = -1;
+                break;
+        }
+    }
+
+    if(tb[NL80211_ATTR_CHANNEL_WIDTH]) {
+        bw = nla_get_u32(tb[NL80211_ATTR_CHANNEL_WIDTH]);
+        switch (bw) {
+            case NL80211_CHAN_WIDTH_20_NOHT:
+            case NL80211_CHAN_WIDTH_20:
+                bandwidth = WIFI_CHANNELBANDWIDTH_20MHZ;
+                break;
+
+            case NL80211_CHAN_WIDTH_40:
+                bandwidth = WIFI_CHANNELBANDWIDTH_40MHZ;
+                break;
+
+            case NL80211_CHAN_WIDTH_80:
+                bandwidth = WIFI_CHANNELBANDWIDTH_80MHZ;
+                break;
+
+            case NL80211_CHAN_WIDTH_160:
+                bandwidth = WIFI_CHANNELBANDWIDTH_160MHZ;
+                break;
+
+            default:
+                bandwidth = WIFI_CHANNELBANDWIDTH_80MHZ;
+                break;
+        }
+    }
+
+    if(tb[NL80211_ATTR_CENTER_FREQ1]) {
+        cf1 = nla_get_u32(tb[NL80211_ATTR_CENTER_FREQ1]);
+    }
+
+    if(tb[NL80211_ATTR_CENTER_FREQ2]) {
+        cf2 = nla_get_u32(tb[NL80211_ATTR_CENTER_FREQ2]);
+    }
+
+    if (tb[NL80211_ATTR_RADAR_EVENT]) {
+        event_type = nla_get_u32(tb[NL80211_ATTR_RADAR_EVENT]);
+    }
+
+    wifi_hal_error_print("%s:%d name:%s freq:%d cf1:%d cf2:%d chan_offset:%d event_type:%d bw:%d bandwidth:%d \n", __func__, __LINE__,
+                        interface->name, freq, cf1, cf2, chan_offset, event_type, bw, bandwidth);
+
+    switch(event_type) {
+        case NL80211_RADAR_DETECTED:
+            nl80211_dfs_radar_detected(interface, freq, ht_enabled, chan_offset, bandwidth, bw, cf1, cf2);
+            break;
+
+        case NL80211_RADAR_CAC_FINISHED:
+            nl80211_dfs_radar_cac_finished(interface, freq, ht_enabled, chan_offset, bandwidth, bw, cf1, cf2);
+            break;
+
+        case NL80211_RADAR_CAC_ABORTED:
+            nl80211_dfs_radar_cac_aborted(interface, freq, ht_enabled, chan_offset, bandwidth, bw, cf1, cf2);
+            break;
+
+        case NL80211_RADAR_NOP_FINISHED:
+            nl80211_dfs_nop_finished(interface, freq, ht_enabled, chan_offset, bandwidth, bw, cf1, cf2);
+            break;
+
+        case NL80211_RADAR_PRE_CAC_EXPIRED:
+            nl80211_dfs_pre_cac_expired(interface, freq, ht_enabled, chan_offset, bandwidth, bw, cf1, cf2);
+            break;
+
+        case NL80211_RADAR_CAC_STARTED:
+            nl80211_dfs_cac_started(interface, freq, ht_enabled, chan_offset, bandwidth, bw, cf1, cf2);
+            break;
+
+        default:
+            wifi_hal_error_print("%s:%d  Unknown radar event detected\n", __FUNCTION__, __LINE__);
+            break;
+    }
+#endif
+    return ;
 }
 
 #ifdef CMXB7_PORT
@@ -1070,6 +1187,7 @@ static void do_process_drv_event(wifi_interface_info_t *interface, int cmd, stru
 
     case NL80211_CMD_RADAR_DETECT:
         nl80211_ch_switch_notify_event(interface, tb, WIFI_EVENT_DFS_RADAR_DETECTED);
+        nl80211_dfs_radar_event(interface, tb);
         break;
 
     case NL80211_CMD_VENDOR:
@@ -1096,6 +1214,9 @@ int process_global_nl80211_event(struct nl_msg *msg, void *arg)
     gnlh = nlmsg_data(nlmsg_hdr(msg));
     nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
 
+    //To get subtype for DFS radar event
+    enum nl80211_radar_event event_type = 0;
+
     if (tb[NL80211_ATTR_IFINDEX]) {
         ifidx = nla_get_u32(tb[NL80211_ATTR_IFINDEX]);
     } else if (tb[NL80211_ATTR_WIPHY]) {
@@ -1118,6 +1239,18 @@ int process_global_nl80211_event(struct nl_msg *msg, void *arg)
         if (interface) {
             do_process_drv_event(interface, gnlh->cmd, tb);
             return NL_SKIP;
+        }
+    }
+
+    //To handle CAC Finish and CAC Abort for DFS. These event involve only the primary interface of the radio.
+    if(gnlh->cmd == NL80211_CMD_RADAR_DETECT) {
+        event_type = nla_get_u32(tb[NL80211_ATTR_RADAR_EVENT]);
+        if( event_type == NL80211_RADAR_CAC_FINISHED || event_type == NL80211_RADAR_CAC_ABORTED ) {
+            interface = get_interface_by_if_index(ifidx);
+            if(interface) {
+                do_process_drv_event(interface, gnlh->cmd, tb);
+                return NL_SKIP;
+            }
         }
     }
 

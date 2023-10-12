@@ -1137,6 +1137,31 @@ int update_hostap_radio_param(wifi_radio_info_t *radio, const wifi_radio_operati
     return RETURN_OK;
 }
 
+int update_hostap_iface_flags(wifi_interface_info_t *interface)
+{
+    struct hostapd_iface   *iface;
+    wifi_radio_info_t *radio;
+
+    if (interface == NULL) {
+        return RETURN_ERR;
+    }
+
+    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+    iface = &interface->u.ap.iface;
+
+    iface->drv_flags = radio->driver_data.capa.flags;
+    iface->drv_flags |= WPA_DRIVER_FLAGS_INACTIVITY_TIMER;
+    iface->drv_flags |= WPA_DRIVER_FLAGS_EAPOL_TX_STATUS;
+    iface->drv_flags |= WPA_DRIVER_FLAGS_AP_MLME;
+    iface->drv_flags |= WPA_DRIVER_FLAGS_AP_CSA;
+    // XXX: Such ability should be retrieved during NL80211_CMD_GET_WIPHY
+    if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_PROBE_RESP_OFFLOAD) {
+        iface->drv_flags |= WPA_DRIVER_FLAGS_PROBE_RESP_OFFLOAD;
+    }
+
+    return 0;
+}
+
 int update_hostap_iface(wifi_interface_info_t *interface)
 {
     struct hostapd_iface   *iface;
