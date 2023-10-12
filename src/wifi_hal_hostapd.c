@@ -488,8 +488,26 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 #ifdef CONFIG_IEEE80211W
     conf->ieee80211w = (enum mfp_options)sec->mfp;
     switch (conf->ieee80211w) {
-        case MGMT_FRAME_PROTECTION_OPTIONAL:
         case MGMT_FRAME_PROTECTION_REQUIRED:
+            conf->wpa_key_mgmt &= ~(WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_IEEE8021X);
+            /* FALLTHROUGH */
+        case MGMT_FRAME_PROTECTION_OPTIONAL:
+            switch (sec->mode) {
+                case wifi_security_mode_wpa_personal:
+                case wifi_security_mode_wpa2_personal:
+                case wifi_security_mode_wpa_wpa2_personal:
+                /* According to WPA3_Specification_v3.0 section 2.3. */
+                case wifi_security_mode_wpa3_transition:
+                    conf->wpa_key_mgmt |= WPA_KEY_MGMT_PSK_SHA256;
+                    break;
+                case wifi_security_mode_wpa_enterprise:
+                case wifi_security_mode_wpa2_enterprise:
+                case wifi_security_mode_wpa_wpa2_enterprise:
+                    conf->wpa_key_mgmt |= WPA_KEY_MGMT_IEEE8021X_SHA256;
+                    break;
+                default:
+                    break;
+            }
             conf->sae_require_mfp = 1;
             break;
 
@@ -504,9 +522,10 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
                        __func__, __LINE__, sec->mode, sec->mfp, conf->wpa_key_mgmt, conf->ieee80211w);
   
     if (conf->wpa_key_mgmt != -1) {
-        conf->ieee802_1x = (((conf->wpa_key_mgmt == WPA_KEY_MGMT_IEEE8021X) ||(conf->wpa_key_mgmt ==  WPA_KEY_MGMT_IEEE8021X_SHA256))? 1 : 0);
+        const int is_ieee802_1x = !!((WPA_KEY_MGMT_IEEE8021X | WPA_KEY_MGMT_IEEE8021X_SHA256) & conf->wpa_key_mgmt);
+        conf->ieee802_1x = is_ieee802_1x;
         //eap_server
-        conf->eap_server = (((conf->wpa_key_mgmt == WPA_KEY_MGMT_IEEE8021X) ||(conf->wpa_key_mgmt ==  WPA_KEY_MGMT_IEEE8021X_SHA256))? 0 : 1);
+        conf->eap_server = !is_ieee802_1x;
        
     } else {
         conf->wpa = 0;
