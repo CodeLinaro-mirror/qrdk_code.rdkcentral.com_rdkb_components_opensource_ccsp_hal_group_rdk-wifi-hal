@@ -1544,6 +1544,9 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     case WIFI_CHANNELBANDWIDTH_80_80MHZ:
         bandwidth = CHANWIDTH_80P80MHZ;
         break;
+
+    default:
+        break;
     }
 
 #ifdef CONFIG_IEEE80211AX       
