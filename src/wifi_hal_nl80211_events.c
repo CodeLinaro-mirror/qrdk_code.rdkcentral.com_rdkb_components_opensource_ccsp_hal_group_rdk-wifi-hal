@@ -78,6 +78,8 @@ static void nl80211_del_station_event(wifi_interface_info_t *interface, struct n
     struct nlattr *attr;
     mac_address_t mac;
     mac_addr_str_t mac_str;
+    char br_buff[128] = {0};
+
     if ((attr = tb[NL80211_ATTR_MAC]) == NULL) {
         wifi_hal_error_print("%s:%d: mac attribute not present ... dropping\n", __func__, __LINE__);
         return;
@@ -85,6 +87,9 @@ static void nl80211_del_station_event(wifi_interface_info_t *interface, struct n
     memcpy(mac, nla_data(attr), sizeof(mac_address_t));
     wifi_hal_error_print("%s:%d: DEL station:%s, sending event: EVENT_DISASSOC\n", __func__, __LINE__,
         to_mac_str(mac, mac_str));
+
+    snprintf(br_buff,sizeof(br_buff),"bridge fdb del %s dev %s master",to_mac_str(mac, mac_str),interface->name); //deleting fdb entries in bridge
+    system(br_buff);
     os_memset(&event, 0, sizeof(event));
     event.disassoc_info.addr = mac;
     wpa_supplicant_event(&interface->u.ap.hapd, EVENT_DISASSOC, &event);
