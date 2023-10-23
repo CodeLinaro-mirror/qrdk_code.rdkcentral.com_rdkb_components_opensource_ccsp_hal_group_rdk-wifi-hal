@@ -1140,10 +1140,30 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     }
 
     iface->current_mode = &radio->hw_modes[band];
-    iface->current_rates = radio->rate_data[band];
     iface->basic_rates = radio->basic_rates[band];
     mode = iface->current_mode;
 
+    if ((strlen (vap->u.bss_info.preassoc.supported_data_transmit_rates) > 0) && strcmp(vap->u.bss_info.preassoc.supported_data_transmit_rates, "disabled")) {
+        if(iface->current_cac_rates) {
+            os_free(iface->current_cac_rates);
+        }
+        iface->current_cac_rates = os_calloc(mode->num_rates, sizeof(struct hostapd_rate_data));
+        if (!iface->current_cac_rates) {
+            wifi_hal_info_print("%s:%d Failed to allocate memory\n",__func__,__LINE__);
+            if(preassoc_supp_rates) {
+                os_free(preassoc_supp_rates);
+                preassoc_supp_rates = NULL;
+            }
+            if(preassoc_basic_rates) {
+                os_free(preassoc_basic_rates);
+                preassoc_basic_rates = NULL;
+            }
+            return RETURN_ERR;
+        }
+    }
+    else {
+        iface->current_rates = radio->rate_data[band];
+    }
     wifi_hal_info_print("%s:%d: Interface: %s band: %d mode:%p has %d rates\n", __func__, __LINE__, 
         interface->name, band, mode, mode->num_rates);
 
@@ -1176,13 +1196,18 @@ int update_hostap_iface(wifi_interface_info_t *interface)
             continue;
 */
 
-        if (preassoc_supp_rates &&
-              !hostapd_rate_found(preassoc_supp_rates,
+        if (preassoc_supp_rates) {
+              if (!hostapd_rate_found(preassoc_supp_rates,
                       mode->rates[i])) {
-              continue;
+                  continue;
+              } else {
+                  rate = &iface->current_cac_rates[iface->num_rates];
+                  rate->rate = mode->rates[i];
+              }
+        } else {
+            rate = &iface->current_rates[iface->num_rates];
+            rate->rate = mode->rates[i];
         }
-        rate = &iface->current_rates[iface->num_rates];
-        rate->rate = mode->rates[i];
         if (preassoc_basic_rates) { 
             if (hostapd_rate_found(preassoc_basic_rates, rate->rate)) {
             rate->flags |= HOSTAPD_RATE_BASIC;
