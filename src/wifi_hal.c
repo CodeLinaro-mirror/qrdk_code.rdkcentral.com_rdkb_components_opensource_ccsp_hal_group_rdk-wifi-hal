@@ -1233,10 +1233,6 @@ INT wifi_hal_addApAclDevice(INT apIndex, mac_address_t DeviceMacAddress)
     hash_map_put(interface->acl_map, strdup(key), acl_map);
 
     if (nl80211_set_acl(interface) != 0) {
-        hash_map_remove(interface->acl_map, key);
-        if (acl_map != NULL) {
-            free(acl_map);
-        }
         return -1;
     }
 
@@ -1283,10 +1279,6 @@ INT wifi_hal_addApAclDevice(INT apIndex, CHAR *DeviceMacAddress)
     hash_map_put(interface->acl_map, strdup(DeviceMacAddress), acl_map);
 
     if (nl80211_set_acl(interface) != 0) {
-        hash_map_remove(interface->acl_map, DeviceMacAddress);
-        if (acl_map != NULL) {
-            free(acl_map);
-        }
         return -1;
     }
 
