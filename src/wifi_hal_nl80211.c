@@ -4719,6 +4719,13 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
         if (interface->bss_started) {
                 reconfigure = true;
                 nl80211_enable_ap(interface, false);
+                pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+                hostapd_bss_deinit_no_free(&interface->u.ap.hapd);
+                hostapd_free_hapd_data(&interface->u.ap.hapd);
+                if (interface->u.ap.hapd.conf != NULL && interface->u.ap.hapd.conf->ssid.wpa_psk != NULL && !interface->u.ap.hapd.conf->ssid.wpa_psk->next)
+                    hostapd_config_clear_wpa_psk(&interface->u.ap.hapd.conf->ssid.wpa_psk);
+
+                pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
                 nl80211_interface_enable(interface->name, false);
         }
         interface = hash_map_get_next(radio->interface_map, interface);
@@ -4800,9 +4807,11 @@ Exit:
         while (interface != NULL) {
             if (interface->bss_started) {
                 nl80211_interface_enable(interface->name, true);
-                pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-                ieee802_11_update_beacons(interface->u.ap.hapd.iface);
-                pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+                if (update_hostap_interface_params(interface) != RETURN_OK)
+                    return RETURN_ERR;
+
+                interface->beacon_set = 0;
+                start_bss(interface);
             }
             interface = hash_map_get_next(radio->interface_map, interface);
         }
