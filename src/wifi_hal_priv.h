@@ -509,6 +509,7 @@ typedef int    (* platform_set_txpower_t)(void* priv, uint txpower);
 typedef int    (* platform_get_ApAclDeviceNum_t)(int vap_index, uint *acl_count);
 typedef int    (* platform_get_vendor_oui_t)(char* vendor_oui, int vendor_oui_len);
 typedef int    (* platform_set_neighbor_report_t)(uint apIndex, uint add, mac_address_t mac);
+typedef int    (* platform_get_radio_phytemperature_t)(wifi_radio_index_t index, wifi_radioTemperature_t *radioPhyTemperature);
 
 struct ieee80211_he_cap_elem {
     u8 mac_cap_info[6];
@@ -568,6 +569,7 @@ typedef struct {
     platform_get_ApAclDeviceNum_t     platform_get_ApAclDeviceNum_fn;
     platform_get_vendor_oui_t         platform_get_vendor_oui_fn;
     platform_set_neighbor_report_t    platform_set_neighbor_report_fn;
+    platform_get_radio_phytemperature_t platform_get_radio_phytemperature_fn;
 } wifi_driver_info_t;
 
 INT wifi_hal_init();
@@ -815,6 +817,7 @@ extern int platform_update_radio_presence(void);
 extern int platform_set_txpower(void* priv, uint txpower);
 extern int platform_get_vendor_oui(char* vendor_oui, int vendor_oui_len);
 extern int platform_set_neighbor_report(uint apIndex, uint add, mac_address_t mac);
+extern int platform_get_radio_phytemperature(wifi_radio_index_t index, wifi_radioTemperature_t *radioPhyTemperature);
 
 platform_pre_init_t     	get_platform_pre_init_fn();
 platform_post_init_t    	get_platform_post_init_fn();
@@ -837,6 +840,7 @@ platform_set_txpower_t              get_platform_set_txpower_fn();
 platform_get_ApAclDeviceNum_t get_platform_ApAclDeviceNum_fn();
 platform_get_vendor_oui_t           get_platform_vendor_oui_fn();
 platform_set_neighbor_report_t      get_platform_set_neighbor_report_fn();
+platform_get_radio_phytemperature_t get_platform_get_radio_phytemperature_fn();
 
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);

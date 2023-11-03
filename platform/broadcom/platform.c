@@ -6,6 +6,7 @@
 #else
 #include "nvram_api.h"
 #endif // defined(WLDM_21_2)
+#include "wlcsm_lib_wl.h"
 #if defined (ENABLED_EDPD) && defined(_SR213_PRODUCT_REQ_)
 #include <fcntl.h>
 #include <stdbool.h>
@@ -1133,6 +1134,34 @@ int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm)
     wifi_hal_dbg_print("%s:%d - MFPC for VAP %d is %d\n", __func__, __LINE__, vap_index, *output_dbm);
     return RETURN_OK;
 }
+
+#if defined(_SR213_PRODUCT_REQ_)
+
+int platform_get_radio_phytemperature(wifi_radio_index_t index,
+    wifi_radioTemperature_t *radioPhyTemperature)
+{
+    // no wl_iovar_getint API
+    return RETURN_OK;
+}
+
+#else // _SR213_PRODUCT_REQ_
+
+int platform_get_radio_phytemperature(wifi_radio_index_t index,
+    wifi_radioTemperature_t *radioPhyTemperature)
+{
+    char ifname[32];
+
+    snprintf(ifname, sizeof(ifname), "wl%d", index);
+    if (wl_iovar_getint(ifname, "phy_tempsense", &radioPhyTemperature->radio_Temperature) < 0) {
+        wifi_hal_error_print("%s:%d Failed to get temperature for radio: %d\n", __func__, __LINE__,
+            index);
+        return RETURN_ERR;
+    }
+    wifi_hal_dbg_print("%s:%d Temperature is %u\n", __func__, __LINE__, radioPhyTemperature->radio_Temperature);
+    return RETURN_OK;
+}
+
+#endif // _SR213_PRODUCT_REQ_
 
 #if defined (ENABLED_EDPD) && defined(_SR213_PRODUCT_REQ_)
 /* EDPD - WLAN Power down control support APIs. */

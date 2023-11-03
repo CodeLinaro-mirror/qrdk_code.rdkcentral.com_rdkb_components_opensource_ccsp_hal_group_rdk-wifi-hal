@@ -1876,5 +1876,24 @@ void wifi_hal_set_neighbor_report(uint apIndex,uint add,mac_address_t mac)
         wifi_hal_info_print("%s:%d: platform set_neighbor_repor\n", __func__, __LINE__);
         platform_set_neighbor_report_fn(apIndex,add,mac);
     }
+}
 
+INT wifi_hal_getRadioTemperature(wifi_radio_index_t radioIndex,
+    wifi_radioTemperature_t *radioPhyTemperature)
+{
+    platform_get_radio_phytemperature_t get_radio_phytemperature_fn;
+
+    get_radio_phytemperature_fn = get_platform_get_radio_phytemperature_fn();
+    if (get_radio_phytemperature_fn == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get phytemperature platfrom cb\n", __func__,
+            __LINE__);
+        return RETURN_ERR;
+    }
+
+    if (get_radio_phytemperature_fn(radioIndex, radioPhyTemperature) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to get radio temperature\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    wifi_hal_dbg_print("%s:%d Temperature is %u\n", __func__, __LINE__, radioPhyTemperature->radio_Temperature);
+    return RETURN_OK;
 }

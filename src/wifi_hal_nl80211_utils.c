@@ -259,6 +259,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
+    platform_get_radio_phytemperature,
 #endif
 
 #ifdef TCXB7_PORT // for Broadcom based platforms
@@ -286,6 +287,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
+    platform_get_radio_phytemperature,
 #endif
 
 #ifdef TCXB8_PORT // for Broadcom based platforms
@@ -313,6 +315,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
+    platform_get_radio_phytemperature,
 #endif
 
 
@@ -341,6 +344,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
+    platform_get_radio_phytemperature,
 #endif
 
 #ifdef CMXB7_PORT
@@ -368,6 +372,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
+    platform_get_radio_phytemperature,
 #endif
 
 #ifdef XLE_PORT // for Broadcom XLE
@@ -395,6 +400,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
+    platform_get_radio_phytemperature,
 #endif
 
 #ifdef SKYSR213_PORT // for Broadcom HUB6
@@ -422,6 +428,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
+    platform_get_radio_phytemperature,
 #endif
     
 };
@@ -2469,6 +2476,11 @@ platform_set_neighbor_report_t get_platform_set_neighbor_report_fn()
 platform_get_vendor_oui_t get_platform_vendor_oui_fn()
 {
     return driver_info.platform_get_vendor_oui_fn;
+}
+
+platform_get_radio_phytemperature_t get_platform_get_radio_phytemperature_fn()
+{
+    return driver_info.platform_get_radio_phytemperature_fn;
 }
 
 bool lsmod_by_name(const char *name)

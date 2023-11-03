@@ -175,3 +175,8 @@ int platform_set_neighbor_report(uint index, uint add, mac_address_t mac)
     return 0;
 }
 
+int platform_get_radio_phytemperature(wifi_radio_index_t index,
+    wifi_radioTemperature_t *radioPhyTemperature)
+{
+    return 0;
+}

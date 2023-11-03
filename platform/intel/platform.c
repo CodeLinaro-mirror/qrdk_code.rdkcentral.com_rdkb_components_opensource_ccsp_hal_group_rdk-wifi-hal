@@ -972,6 +972,54 @@ int platform_get_vendor_oui (char *vendor_oui, int vendor_oui_len)
     return -1;
 }
 
+int platform_get_radio_phytemperature(wifi_radio_index_t index,
+    wifi_radioTemperature_t *radioPhyTemperature)
+{
+    struct wpabuf *resp;
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+    int res, resp_size = sizeof(u32);
+
+    radio = get_radio_by_rdk_index(index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get radio for index: %d\n", __func__, __LINE__,
+            index);
+        return RETURN_ERR;
+    }
+
+    interface = get_primary_interface(radio);
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get primary interface for index: %d\n", __func__,
+            __LINE__, index);
+        return RETURN_ERR;
+    }
+
+    resp = wpabuf_alloc(resp_size);
+    if (resp == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to allocate buffer\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+#if HOSTAPD_VERSION >= 210 //2.10
+    res = wifi_drv_vendor_cmd(interface, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_GET_TEMPERATURE_SENSOR,
+        NULL, 0, NESTED_ATTR_NOT_USED, resp);
+#else
+    res = wifi_drv_vendor_cmd(interface, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_GET_TEMPERATURE_SENSOR,
+        NULL, 0, resp);
+#endif
+
+    if (res < 0) {
+        wifi_hal_error_print("%s:%d: Failed to get temperature, err: %d (%s)\n", __func__,
+            __LINE__, res, strerror(res));
+    } else {
+        memcpy(&radioPhyTemperature->radio_Temperature, resp->buf, resp_size);
+    }
+
+    wpabuf_free(resp);
+
+    return res;
+}
+
 #if HAL_IPC
 //==================================================================================================
 // HAL API stubs
