@@ -927,11 +927,9 @@ int update_hostap_bss(wifi_interface_info_t *interface)
 
         conf->hs20 = 1;
         conf->hs20_release = 1;
-        conf->access_network_type = 2;
         conf->roaming_consortium_count = 0;
         conf->roaming_consortium = NULL;
         conf->disable_dgaf = vap->u.bss_info.interworking.passpoint.gafDisable;
-
         const wifi_roamingConsortiumElement_t *rc_p = &(vap->u.bss_info.interworking.roamingConsortium);
         unsigned char rc_cnt = rc_p->wifiRoamingConsortiumCount;
         wifi_hal_dbg_print("roaming consoritum count = %d\n",rc_cnt);
