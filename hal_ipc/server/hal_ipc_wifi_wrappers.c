@@ -20,7 +20,6 @@ INT wifi_hal_getSSIDNumberOfEntries(ULONG *numEntries)
     ULONG ssid_num = 0;
 
     wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
-
     // iterate through num radios over all interfaces
     for (int i = 0; i < g_wifi_hal.num_radios; i ++)
     {
@@ -29,7 +28,7 @@ INT wifi_hal_getSSIDNumberOfEntries(ULONG *numEntries)
         interface = hash_map_get_first(radio->interface_map);
         while (interface != NULL)
         {
-          if (interface->vap_info.vap_mode == wifi_vap_mode_ap) {
+          if (((int)interface->vap_info.vap_index >= 0) && (interface->vap_info.vap_mode == wifi_vap_mode_ap)) {
             ssid_num++;
           }
           interface = hash_map_get_next(radio->interface_map, interface);
@@ -177,7 +176,10 @@ INT wifi_hal_getApName( INT apIndex,
 {
     wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
 
-    get_interface_name_from_vap_index(apIndex, output_string);
+    if(get_interface_name_from_vap_index(apIndex, output_string) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d:Failed to get ap name for ap index:%d\n", __func__, __LINE__, apIndex);
+        return RETURN_ERR;
+    }
 
     wifi_hal_dbg_print("%s:%d: Requested index %d cloud name is %s.\n", __func__, __LINE__, apIndex, output_string);
 
