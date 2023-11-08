@@ -14,6 +14,10 @@
 #include <string.h>
 #endif // defined (ENABLED_EDPD) && defined(_SR213_PRODUCT_REQ_)
 
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+#include <rdk_nl80211_hal.h>
+#endif // TCXB7_PORT || TCXB8_PORT
+
 #define BUFFER_LENGTH_WIFIDB 256
 #define BUFLEN_128  128
 #define BUFLEN_256 256
@@ -1543,3 +1547,358 @@ int platform_get_vendor_oui(char *vendor_oui, int vendor_oui_len)
     return -1;
 }
 #endif /*_SR213_PRODUCT_REQ_ */
+
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+
+typedef struct sta_list {
+    mac_address_t *macs;
+    unsigned int num;
+} sta_list_t;
+
+static int get_sta_list_handler(struct nl_msg *msg, void *arg)
+{
+    int rem_mac, i;
+    struct nlattr *nlattr;
+    struct nlattr *tb[NL80211_ATTR_MAX + 1];
+    struct nlattr *tb_vendor[RDK_VENDOR_ATTR_MAX + 1];
+    struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
+    static struct nla_policy sta_policy[RDK_VENDOR_ATTR_MAX + 1] = {
+        [RDK_VENDOR_ATTR_MAC] = { .type = NLA_BINARY },
+        [RDK_VENDOR_ATTR_STATION_NUM] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_STATION_LIST] = { .type = NLA_NESTED },
+    };
+    sta_list_t *sta_list = arg;
+
+    if (nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0),
+        NULL) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor data\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (tb[NL80211_ATTR_VENDOR_DATA] == NULL) {
+        wifi_hal_error_print("%s:%d Vendor data is missing\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    nlattr = tb[NL80211_ATTR_VENDOR_DATA];
+    if (nla_parse(tb_vendor, RDK_VENDOR_ATTR_MAX, nla_data(nlattr), nla_len(nlattr),
+        sta_policy) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor attribute\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (tb_vendor[RDK_VENDOR_ATTR_STATION_NUM] == NULL) {
+        wifi_hal_error_print("%s:%d STA number data is missing\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    sta_list->num = nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STATION_NUM]);
+    if (sta_list->num == 0) {
+        sta_list->macs = NULL;
+        return NL_SKIP;
+    }
+
+    sta_list->macs = calloc(sta_list->num, sizeof(mac_address_t));
+
+    if (tb_vendor[RDK_VENDOR_ATTR_STATION_LIST] == NULL) {
+        wifi_hal_error_print("%s:%d STA list data is missing\n", __func__, __LINE__);
+        goto error;
+    }
+
+    i = 0;
+    nla_for_each_nested(nlattr, tb_vendor[RDK_VENDOR_ATTR_STATION_LIST], rem_mac) {
+        if (i >= sta_list->num) {
+            wifi_hal_error_print("%s:%d STA list overflow\n", __func__, __LINE__);
+            goto error;
+        }
+
+        if (nla_len(nlattr) != sizeof(mac_address_t)) {
+            wifi_hal_error_print("%s:%d Wrong MAC address len\n", __func__, __LINE__);
+            goto error;
+        }
+
+        memcpy(sta_list->macs[i], nla_data(nlattr), sizeof(mac_address_t));
+
+        i++;
+    }
+
+    if (i != sta_list->num) {
+        wifi_hal_error_print("%s:%d Failed to receive all stations\n", __func__, __LINE__);
+        goto error;
+    }
+
+    return NL_SKIP;
+
+error:
+    free(sta_list->macs);
+    sta_list->macs = NULL;
+    sta_list->num = 0;
+    return NL_SKIP;
+}
+
+static int get_sta_list(wifi_interface_info_t *interface, sta_list_t *sta_list)
+{
+    int ret;
+    struct nl_msg *msg;
+
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST,
+        RDK_VENDOR_NL80211_SUBCMD_GET_STATION_LIST);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d Failed to create NL command\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    ret = nl80211_send_and_recv(msg, get_sta_list_handler, sta_list, NULL, NULL);
+    if (ret) {
+        wifi_hal_error_print("%s:%d Failed to send NL message\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+
+static int standard_to_str(uint32_t standard, char *buf, size_t buf_size)
+{
+    char *std_str;
+
+    switch (standard) {
+        case RDK_VENDOR_NL80211_STANDARD_A: std_str = "a"; break;
+        case RDK_VENDOR_NL80211_STANDARD_B: std_str = "b"; break;
+        case RDK_VENDOR_NL80211_STANDARD_G: std_str = "g"; break;
+        case RDK_VENDOR_NL80211_STANDARD_N: std_str = "n"; break;
+        case RDK_VENDOR_NL80211_STANDARD_AC: std_str = "ac"; break;
+        case RDK_VENDOR_NL80211_STANDARD_AD: std_str = "ad"; break;
+        case RDK_VENDOR_NL80211_STANDARD_AX: std_str = "ax"; break;
+        case RDK_VENDOR_NL80211_STANDARD_BE: std_str = "be"; break;
+        default: std_str = ""; break;
+    }
+
+    strncpy(buf, std_str, buf_size - 1);
+
+    return 0;
+}
+
+static int bw_to_str(uint8_t bw, char *buf, size_t buf_size)
+{
+    char *bw_str;
+
+    switch (bw) {
+        case RDK_VENDOR_NL80211_CHAN_WIDTH_20: bw_str = "20"; break;
+        case RDK_VENDOR_NL80211_CHAN_WIDTH_40: bw_str = "40"; break;
+        case RDK_VENDOR_NL80211_CHAN_WIDTH_80: bw_str = "80"; break;
+        case RDK_VENDOR_NL80211_CHAN_WIDTH_160: bw_str = "160"; break;
+        case RDK_VENDOR_NL80211_CHAN_WIDTH_320: bw_str = "320"; break;
+        default: bw_str = ""; break;
+    }
+
+    strncpy(buf, bw_str, buf_size - 1);
+
+    return 0;
+}
+
+static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
+{
+    int i;
+    struct nlattr *nlattr;
+    struct nlattr *tb[NL80211_ATTR_MAX + 1];
+    struct nlattr *tb_vendor[RDK_VENDOR_ATTR_MAX + 1];
+    struct nl80211_sta_flag_update *sta_flags;
+    struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
+    static struct nla_policy sta_policy[RDK_VENDOR_ATTR_MAX + 1] = {
+        [RDK_VENDOR_ATTR_MAC] = { .type = NLA_BINARY, .minlen = ETHER_ADDR_LEN },
+        [RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS] = { .type = NLA_BINARY,
+            .minlen = sizeof(struct nl80211_sta_flag_update) },
+        [RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_BITRATE_LAST] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_STA_INFO_SIGNAL_AVG] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES_PERCENT] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_STA_INFO_ACTIVE] = { .type = NLA_U8 },
+        [RDK_VENDOR_ATTR_STA_INFO_OPER_STANDARD] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_STA_INFO_OPER_CHANNEL_BW] = { .type = NLA_U8 },
+        [RDK_VENDOR_ATTR_STA_INFO_SNR] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_ACK] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_NO_ACK] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_BYTES64] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_RX_BYTES64] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MIN] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MAX] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_STA_INFO_ASSOC_NUM] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS64] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_RX_PACKETS64] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_ERRORS] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_RETRANSMIT] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_FAILED_RETRIES] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_MULT_RETRIES] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_RATE_MAX] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_STA_INFO_RX_RATE_MAX] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_STA_INFO_SPATIAL_STREAM_NUM] = { .type = NLA_U8 },
+        [RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES] = {.type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS] = {. type = NLA_U64 },
+    };
+    wifi_associated_dev3_t *stats = arg;
+
+    if (nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0),
+        NULL) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor data\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (tb[NL80211_ATTR_VENDOR_DATA] == NULL) {
+        wifi_hal_error_print("%s:%d Vendor data is missing\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    nlattr = tb[NL80211_ATTR_VENDOR_DATA];
+    if (nla_parse(tb_vendor, RDK_VENDOR_ATTR_MAX, nla_data(nlattr), nla_len(nlattr),
+        sta_policy) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor attribute\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    for (i = 0; i <= RDK_VENDOR_ATTR_MAX; i++) {
+        if (sta_policy[i].type != 0 && tb_vendor[i] == NULL) {
+            wifi_hal_error_print("%s:%d STA info %d attribute is missing\n", __func__,
+                __LINE__, i);
+            return NL_SKIP;
+        }
+    }
+
+    memcpy(stats->cli_MACAddress, nla_data(tb_vendor[RDK_VENDOR_ATTR_MAC]),
+        nla_len(tb_vendor[RDK_VENDOR_ATTR_MAC]));
+    sta_flags = nla_data(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS]);
+    stats->cli_AuthenticationState = sta_flags->mask & (1 << NL80211_STA_FLAG_AUTHORIZED) &&
+        sta_flags->set & (1 << NL80211_STA_FLAG_AUTHORIZED);
+    stats->cli_LastDataUplinkRate =
+        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST]);
+    stats->cli_LastDataDownlinkRate =
+        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_BITRATE_LAST]);
+    stats->cli_RSSI = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_AVG]);
+    stats->cli_SignalStrength = stats->cli_RSSI;
+    stats->cli_MinRSSI = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MIN]);
+    stats->cli_MaxRSSI = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MAX]);
+    stats->cli_Retransmissions =
+        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES_PERCENT]);
+    stats->cli_Active = nla_get_u8(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_ACTIVE]);
+    standard_to_str(nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_OPER_STANDARD]),
+        stats->cli_OperatingStandard, sizeof(stats->cli_OperatingStandard));
+    bw_to_str(nla_get_u8(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_OPER_CHANNEL_BW]),
+        stats->cli_OperatingChannelBandwidth, sizeof(stats->cli_OperatingChannelBandwidth));
+    stats->cli_SNR = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SNR]);
+    stats->cli_DataFramesSentAck =
+        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_ACK]);
+    stats->cli_DataFramesSentNoAck =
+        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_NO_ACK]);
+    stats->cli_BytesSent = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_BYTES64]);
+    stats->cli_BytesReceived = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_BYTES64]);
+    stats->cli_AuthenticationFailures =
+        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_AUTH_FAILS]);
+    stats->cli_Associations = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_ASSOC_NUM]);
+    stats->cli_PacketsSent = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS64]);
+    stats->cli_PacketsReceived =
+        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_PACKETS64]);
+    stats->cli_ErrorsSent =
+        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_ERRORS]);
+    stats->cli_RetransCount =
+        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_RETRANSMIT]);
+    stats->cli_FailedRetransCount =
+        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_FAILED_RETRIES]);
+    stats->cli_RetryCount =    nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES]);
+    stats->cli_MultipleRetryCount =
+        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_MULT_RETRIES]);
+    stats->cli_MaxDownlinkRate =
+        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_RATE_MAX]);
+    stats->cli_MaxUplinkRate =
+        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_RATE_MAX]);
+    stats->cli_activeNumSpatialStreams =
+        nla_get_u8(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SPATIAL_STREAM_NUM]);
+    stats->cli_TxFrames = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES]);
+    stats->cli_RxRetries = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES]);
+    stats->cli_RxErrors = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS]);
+
+    /* Assume the default packet size for wifi blaster is 1470 */
+    if ((stats->cli_BytesSent / 1470) >= stats->cli_PacketsSent) {
+        stats->cli_DataFramesSentAck = (stats->cli_BytesSent / 1470) -
+            stats->cli_DataFramesSentNoAck;
+    }
+
+    return NL_SKIP;
+}
+
+static int get_sta_stats(wifi_interface_info_t *interface, mac_address_t mac,
+    wifi_associated_dev3_t *stats)
+{
+    struct nl_msg *msg;
+    struct nlattr *nlattr;
+    int ret = RETURN_ERR;
+
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST,
+        RDK_VENDOR_NL80211_SUBCMD_GET_STATION);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d Failed to create NL command\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    nlattr = nla_nest_start(msg, NL80211_ATTR_VENDOR_DATA);
+    if (nla_put(msg, RDK_VENDOR_ATTR_MAC, ETHER_ADDR_LEN, mac) < 0) {
+        wifi_hal_error_print("%s:%d Failed to put mac address\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        return RETURN_ERR;
+    }
+    nla_nest_end(msg, nlattr);
+
+    ret = nl80211_send_and_recv(msg, get_sta_stats_handler, stats, NULL, NULL);
+    if (ret) {
+        wifi_hal_error_print("%s:%d Failed to send NL message\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    return ret;
+}
+
+INT wifi_getApAssociatedDeviceDiagnosticResult3(INT apIndex,
+    wifi_associated_dev3_t **associated_dev_array, UINT *output_array_size)
+{
+    int ret;
+    unsigned int i;
+    sta_list_t sta_list = {};
+    wifi_interface_info_t *interface;
+
+    wifi_hal_dbg_print("%s:%d NL diag result for %d\n", __func__, __LINE__, apIndex);
+
+    interface = get_interface_by_vap_index(apIndex);
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d Failed to get interface for index %d\n", __func__, __LINE__,
+            apIndex);
+        return RETURN_ERR;
+    }
+
+    ret = get_sta_list(interface, &sta_list);
+    if (ret != RETURN_OK) {
+        wifi_hal_error_print("%s:%d Failed to get sta list\n", __func__, __LINE__);
+        goto exit;
+    }
+
+    *associated_dev_array = sta_list.num ?
+        calloc(sta_list.num, sizeof(wifi_associated_dev3_t)) : NULL;
+    *output_array_size = sta_list.num;
+
+    for (i = 0; i < sta_list.num; i++) {
+        ret = get_sta_stats(interface, sta_list.macs[i], &(*associated_dev_array)[i]);
+        if (ret != RETURN_OK) {
+            wifi_hal_error_print("%s:%d Failed to get sta stats\n", __func__, __LINE__);
+            free(*associated_dev_array);
+            *associated_dev_array = NULL;
+            *output_array_size = 0;
+            goto exit;
+        }
+    }
+
+exit:
+    free(sta_list.macs);
+    return ret;
+}
+
+#endif // TCXB7_PORT || TCXB8_PORT
+

@@ -1619,7 +1619,7 @@ static int execute_send_and_recv(struct nl_cb *cb_ctx,
     return err;
 }
 
-static int send_and_recv(struct nl_msg *msg,
+int nl80211_send_and_recv(struct nl_msg *msg,
              int (*valid_handler)(struct nl_msg *, void *),
              void *valid_data,
              int (*valid_finish_handler)(struct nl_msg *, void *),
@@ -1724,7 +1724,7 @@ static int nl_get_multicast_id(const char *family, const char *group)
         return -1;
     }
 
-    ret = send_and_recv(msg, family_handler, &res, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, family_handler, &res, NULL, NULL);
     if (ret == 0)
         ret = res.id;
     return ret;
@@ -1792,6 +1792,34 @@ struct nl_msg *nl80211_drv_cmd_msg(int nl80211_id, wifi_interface_info_t *intf, 
     }
 
     return msg;
+}
+
+struct nl_msg *nl80211_drv_vendor_cmd_msg(int nl80211_id, wifi_interface_info_t *intf, int flags,
+    uint32_t vendor_id, uint32_t subcmd)
+{
+    struct nl_msg *msg;
+
+    msg = nl80211_drv_cmd_msg(nl80211_id, intf, flags, NL80211_CMD_VENDOR);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d Failed to create vendor command\n", __func__, __LINE__);
+        return NULL;
+    }
+
+    if (nla_put_u32(msg, NL80211_ATTR_VENDOR_ID, vendor_id) < 0) {
+        wifi_hal_error_print("%s:%d Failed to put vendor id attribute\n", __func__, __LINE__);
+        goto error;
+    }
+
+    if (nla_put_u32(msg, NL80211_ATTR_VENDOR_SUBCMD, subcmd) < 0) {
+        wifi_hal_error_print("%s:%d Failed to put sub command attribute\n", __func__, __LINE__);
+        goto error;
+    }
+
+    return msg;
+
+error:
+    nlmsg_free(msg);
+    return NULL;
 }
 
 int get_vap_state(const char *ifname, short *flags)
@@ -4088,7 +4116,7 @@ int nl80211_kick_device(wifi_interface_info_t *interface, mac_address_t addr)
 
     nla_put(msg, NL80211_ATTR_MAC, sizeof(mac_address_t), addr);
 
-    if (send_and_recv(msg, kick_device_handler, interface, NULL, NULL)) {
+    if (nl80211_send_and_recv(msg, kick_device_handler, interface, NULL, NULL)) {
         wifi_hal_error_print("%s:%d: Error getting sta info\n", __func__, __LINE__);
         return -1;
     }
@@ -4107,7 +4135,7 @@ int nl80211_read_sta_data(wifi_interface_info_t *interface, const u8 *addr)
 
     nla_put(msg, NL80211_ATTR_MAC, ETH_ALEN, addr);
 
-    if (send_and_recv(msg, get_sta_handler, interface, NULL, NULL)) {
+    if (nl80211_send_and_recv(msg, get_sta_handler, interface, NULL, NULL)) {
         wifi_hal_error_print("%s:%d: Error getting sta info\n", __func__, __LINE__);
         return -1;
     }
@@ -4126,7 +4154,7 @@ int update_channel_flags()
         return -1;
     }
 
-    if (send_and_recv(msg, phy_info_handler, &g_wifi_hal, NULL, NULL)) {
+    if (nl80211_send_and_recv(msg, phy_info_handler, &g_wifi_hal, NULL, NULL)) {
         return -1;
     }
 
@@ -4231,7 +4259,7 @@ int init_nl80211()
         return -1;
     }
 
-    if (send_and_recv(msg, wiphy_dump_handler, &g_wifi_hal, NULL, NULL)) {
+    if (nl80211_send_and_recv(msg, wiphy_dump_handler, &g_wifi_hal, NULL, NULL)) {
         return -1;
     }
 
@@ -4317,7 +4345,7 @@ int init_nl80211()
         }
         nla_put_u32(msg, NL80211_ATTR_WIPHY, radio->index);
     
-        if (send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL)) {
+        if (nl80211_send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL)) {
             return -1;
         }
 
@@ -4408,7 +4436,7 @@ int nl80211_enable_ap(wifi_interface_info_t *interface, bool enable)
 
     wifi_hal_dbg_print("%s:%d: %s ap on interface: %d\n", __func__, __LINE__,
         enable ? "Starting" : "Stopping", interface->index);
-    if ((ret = send_and_recv(msg, ap_enable_handler, &g_wifi_hal, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, ap_enable_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_error_print("%s:%d: Error stopping/starting ap: %d (%s) \n", __func__, __LINE__, ret, strerror(-ret));
         return RETURN_ERR;
     }
@@ -4428,7 +4456,7 @@ int nl80211_delete_interface(wifi_radio_info_t *radio, wifi_interface_info_t *in
     }
 
     wifi_hal_dbg_print("%s:%d: Sopping ap on interface: %d\n", __func__, __LINE__, interface->index);
-    if ((ret = send_and_recv(msg, ap_stop_handler, &g_wifi_hal, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, ap_stop_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_dbg_print("%s:%d: Error stopping ap: %s\n", __func__, __LINE__, strerror(-ret));
     }
 #endif
@@ -4446,7 +4474,7 @@ int nl80211_delete_interface(wifi_radio_info_t *radio, wifi_interface_info_t *in
     wifi_hal_dbg_print("%s:%d: Deleting interface:%s (%d) on radio:%d\n", __func__, __LINE__,
             interface->name, interface->index, radio->index);
 
-    if ((ret = send_and_recv(msg, interface_del_handler, &g_wifi_hal, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, interface_del_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_dbg_print("%s:%d: Error in deleting interface: %d (%s) \n", __func__, __LINE__, ret, strerror(-ret));
         return -1;
     }
@@ -4507,7 +4535,7 @@ int nl80211_init_primary_interfaces()
 
         nla_put_u32(msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_AP);
 
-        if ((ret = send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
+        if ((ret = nl80211_send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
             wifi_hal_error_print("%s:%d: Error updating %s interface on dev:%d error: %d (%s) \n",
                 __func__, __LINE__, interface->name, radio->index, ret, strerror(-ret));
             return -1;
@@ -4546,7 +4574,7 @@ int nl80211_init_radio_info()
             return -1;
         }
 
-        if (send_and_recv(msg, wiphy_get_info_handler,
+        if (nl80211_send_and_recv(msg, wiphy_get_info_handler,
             &g_wifi_hal, NULL, NULL)) {
             return -1;
         }
@@ -4870,7 +4898,7 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
         return -1;
     }
 
-    if ((ret = send_and_recv(msg, wiphy_set_info_handler, &g_wifi_hal, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, wiphy_set_info_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_info_print("%s:%d: Error updating dev:%d error: %d (%s)\n",
             __func__, __LINE__, radio->index, ret, strerror(-ret));
 
@@ -4903,7 +4931,7 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
                 return -1;
             }
 
-           if ((ret = send_and_recv(msg, wiphy_set_info_handler, &g_wifi_hal, NULL, NULL))) {
+           if ((ret = nl80211_send_and_recv(msg, wiphy_set_info_handler, &g_wifi_hal, NULL, NULL))) {
                wifi_hal_error_print("%s:%d: reconfig error, updating dev:%d error: %d (%s) \n",
                                   __func__, __LINE__, radio->index, ret, strerror(-ret));
                return -1;
@@ -4953,7 +4981,7 @@ int nl80211_set_regulatory_domain(wifi_countrycode_type_t country_code)
 
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, 0, NL80211_CMD_REQ_SET_REG);
     nla_put_string(msg, NL80211_ATTR_REG_ALPHA2, alpha2);
-    if ((ret = send_and_recv(msg, regulatory_domain_set_info_handler, &g_wifi_hal, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, regulatory_domain_set_info_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_dbg_print("%s:%d: Error updating regulatory_domain error: %d (%s)\n",
             __func__, __LINE__, ret, strerror(-ret));
         return RETURN_ERR;
@@ -5068,7 +5096,7 @@ int nl80211_update_interface(wifi_interface_info_t *interface)
 
         nla_put_u32(msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_AP);
 
-        if ((ret = send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
+        if ((ret = nl80211_send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
             wifi_hal_error_print("%s:%d: Error updating %s interface on dev:%d error: %d (%s)\n",
                         __func__, __LINE__, interface->name, radio->index, ret, strerror(-ret));
             return -1;
@@ -5085,7 +5113,7 @@ int nl80211_update_interface(wifi_interface_info_t *interface)
         nla_put_u32(msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_STATION);
     }
 
-    if ((ret = send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_error_print("%s:%d: Error updating %s interface on dev:%d error: %d (%s)\n",
             __func__, __LINE__, interface->name, radio->index, ret, strerror(-ret));
         return -1;
@@ -5136,7 +5164,7 @@ int nl80211_create_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap, wif
         return -1;
     }
 
-    if ((ret = send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_error_print("%s:%d: Error creating %s interface on dev:%d error: %d (%s)\n", __func__, __LINE__,
             ifname, radio->index, ret, strerror(-ret));
         return -1;
@@ -5313,7 +5341,7 @@ int nl80211_get_scan_results(wifi_interface_info_t *interface)
 
     scan_results_data.arg = interface;
 
-    ret = send_and_recv(msg, scan_info_handler, interface, scan_results_handler, &scan_results_data);
+    ret = nl80211_send_and_recv(msg, scan_info_handler, interface, scan_results_handler, &scan_results_data);
     if (ret) {
         pthread_mutex_lock(&interface->scan_state_mutex);
         interface->scan_state = WIFI_SCAN_STATE_ERROR;
@@ -5354,7 +5382,7 @@ int nl80211_disconnect_sta(wifi_interface_info_t *interface)
     if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_DISCONNECT)) == NULL) {
         return -1;
     }
-    ret = send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
     if (ret == 0) {
         return 0;
     }
@@ -5496,7 +5524,7 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
         wifi_hal_dbg_print("security mode open:%d encr:%d\n", security->mode, security->encr);
     }
 
-    ret = send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
     if (ret == 0) {
         return 0;
     }
@@ -5605,7 +5633,7 @@ int nl80211_get_channel_bw_conn(wifi_interface_info_t *interface)
     }
 
     nla_put_u32(msg, NL80211_ATTR_IFINDEX, interface->index);
-    if (send_and_recv(msg, conn_get_interface_handler, interface, NULL, NULL)) {
+    if (nl80211_send_and_recv(msg, conn_get_interface_handler, interface, NULL, NULL)) {
         return -1;
     }
 
@@ -5684,7 +5712,7 @@ int nl80211_start_scan(wifi_interface_info_t *interface, uint flags,
         }
     }
 
-    ret = send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
     if (ret) {
         wifi_hal_error_print("%s:%d: [SCAN] TRIGGER_SCAN command failed: ret=%d (%s)\n", __func__, __LINE__, ret, strerror(-ret));
         return -1;
@@ -6606,7 +6634,7 @@ int nl80211_update_beacon_params(wifi_interface_info_t *interface)
         return -1;
     }
 
-    ret = send_and_recv(msg, beacon_info_handler, &g_wifi_hal, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, beacon_info_handler, &g_wifi_hal, NULL, NULL);
     if (ret == 0) {
         return 0;
     }
@@ -6640,7 +6668,7 @@ static int nl80211_send_frame_cmd(wifi_interface_info_t *interface,
     }
 
     cookie = 0;
-    ret = send_and_recv(msg, cookie_handler, &cookie, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, cookie_handler, &cookie, NULL, NULL);
     msg = NULL;
     if (ret) {
         wifi_hal_info_print("nl80211: Frame command failed: ret=%d (%s) (freq=%u )\n",
@@ -6678,7 +6706,7 @@ static int wifi_sta_remove(wifi_interface_info_t *interface,
         return -ENOBUFS;
     }
 
-    ret = send_and_recv(msg, NULL, NULL, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
 
     wifi_hal_info_print("nl80211: sta_remove -> DEL_STATION %s %s --> %d (%s) reason: %d deauth: %d\n",
           interface->name, to_mac_str(addr, mac_str), ret, strerror(-ret), reason_code, deauth);
@@ -6905,10 +6933,10 @@ int wifi_drv_vendor_cmd(void *priv, unsigned int vendor_id,
     }
 
     if (OUI_LTQ == vendor_id) {
-        return send_and_recv(msg, vendor_ltq_reply_handler, buf, NULL, NULL);
+        return nl80211_send_and_recv(msg, vendor_ltq_reply_handler, buf, NULL, NULL);
     }
     else {
-        return send_and_recv(msg, vendor_reply_handler, buf, NULL, NULL);
+        return nl80211_send_and_recv(msg, vendor_reply_handler, buf, NULL, NULL);
     }
 #endif //CONFIG_VENDOR_COMMANDS
 
@@ -6938,7 +6966,7 @@ int wifi_drv_vendor_cmd(void *priv, unsigned int vendor_id,
         return -ENOBUFS;
     }
 
-    return send_and_recv(msg, vendor_reply_handler, buf, NULL, NULL);
+    return nl80211_send_and_recv(msg, vendor_reply_handler, buf, NULL, NULL);
 #endif //CONFIG_VENDOR_COMMANDS
 
     return 0;
@@ -7065,7 +7093,7 @@ int wifi_drv_switch_channel(void *priv, struct csa_settings *settings)
     }
 
     nla_nest_end(msg, beacon_csa);
-    ret = send_and_recv(msg, NULL, NULL, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
     if (ret) {
         wifi_hal_info_print("nl80211: switch_channel failed err=%d (%s)\n", ret, strerror(-ret));
     }
@@ -7678,7 +7706,7 @@ int wifi_drv_get_inact_sec(void *priv, const u8 *addr)
     }
     nla_put(msg, NL80211_ATTR_MAC, ETH_ALEN, addr);
 
-    ret = send_and_recv(msg, get_sta_inactive_handler, &data, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, get_sta_inactive_handler, &data, NULL, NULL);
     if (ret) {
         wifi_hal_error_print("nl80211: Station get failed: ret=%d (%s)\n", ret, strerror(-ret));
     }
@@ -7710,7 +7738,7 @@ int wifi_drv_flush(void *priv)
         return -1;
     }
 
-    ret = send_and_recv(msg, NULL, NULL, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
     if (ret) {
         wifi_hal_error_print("nl80211: Station flush failed: ret=%d (%s)", ret, strerror(-ret));
     }
@@ -7738,7 +7766,7 @@ int wifi_drv_get_seqnum(const char *iface, void *priv, const u8 *addr, int idx, 
 
     memset(seq, 0, 6);
 
-    return send_and_recv(msg, get_key_handler, seq, NULL, NULL);
+    return nl80211_send_and_recv(msg, get_key_handler, seq, NULL, NULL);
 }
 
 int wifi_drv_set_wds_sta(void *priv, const u8 *addr, int aid, int val,
@@ -7812,7 +7840,7 @@ int wifi_drv_sta_set_flags(void *priv, const u8 *addr,
         goto fail;
     }
 
-    return send_and_recv(msg, NULL, NULL, NULL, NULL);
+    return nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
 fail:
     nlmsg_free(msg);
     return -ENOBUFS;
@@ -7839,7 +7867,7 @@ int nl80211_tx_control_port(wifi_interface_info_t *interface, const u8 *dest,
         return -ENOBUFS;
     }
 
-    return send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+    return nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
 }
 
 int wifi_drv_hapd_send_eapol(
@@ -8120,7 +8148,7 @@ int wifi_drv_sta_add(void *priv, struct hostapd_sta_add_params *params)
         nla_nest_end(msg, wme);
     }
 
-    ret = send_and_recv(msg, NULL, NULL, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
     msg = NULL;
     if (ret) {
         wifi_hal_info_print("nl80211: NL80211_CMD_%s_STATION "
@@ -8986,7 +9014,7 @@ static int nl80211_set_regulatory_flags(struct phy_info_arg *results)
         }
     } */
 
-    return send_and_recv(msg, nl80211_get_reg, results, NULL, NULL);
+    return nl80211_send_and_recv(msg, nl80211_get_reg, results, NULL, NULL);
 }
 #endif
 
@@ -9014,7 +9042,7 @@ wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_dom
         return NULL;
     }
     
-    if (send_and_recv(msg, phy_info_get_hw_feature_handler, &result, NULL, NULL) == 0) {
+    if (nl80211_send_and_recv(msg, phy_info_get_hw_feature_handler, &result, NULL, NULL) == 0) {
         struct hostapd_hw_modes *modes;
         
         nl80211_set_regulatory_flags(&result);
@@ -9145,7 +9173,7 @@ int nl80211_set_acl(wifi_interface_info_t *interface)
         wifi_hal_dbg_print("%s:%d: Disable ACL\n", __func__, __LINE__);
     }
 
-    ret = send_and_recv(msg, NULL, NULL, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
     if (ret) {
         wifi_hal_dbg_print("nl80211: Failed to set MAC ACL: %d (%s)", ret, strerror(-ret));
     }
@@ -9203,7 +9231,7 @@ int wifi_drv_set_acl(void *priv, struct hostapd_acl_params *params)
     }
     nlmsg_free(acl);
 
-    ret = send_and_recv(msg, NULL, NULL, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
     if (ret) {
         wifi_hal_error_print("nl80211: Failed to set MAC ACL: %d (%s)",
                            ret, strerror(-ret));
@@ -9467,7 +9495,7 @@ static int nl80211_set_bss(wifi_interface_info_t *interface, int cts, int preamb
         return -ENOBUFS;
     }
 
-    return send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+    return nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
 }
 
 int set_bss_param(void *priv, struct wpa_driver_ap_params *params)
@@ -9483,7 +9511,7 @@ int set_bss_param(void *priv, struct wpa_driver_ap_params *params)
     }
     nla_put_u8(msg, NL80211_ATTR_AP_ISOLATE, params->isolate);
     wifi_hal_info_print("Set AP isolate:%d \r\n", params->isolate);
-    ret = send_and_recv(msg, NULL, NULL, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
     if (ret != 0) {
         wifi_hal_error_print("%s:%d: Failed to set bss for interface: %s error: %d(%s)\n", __func__, __LINE__, interface->name, ret, strerror(-ret));
         return -1;
@@ -9694,7 +9722,7 @@ int wifi_drv_set_ap(void *priv, struct wpa_driver_ap_params *params)
         }
     }
 
-    ret = send_and_recv(msg, beacon_info_handler, &g_wifi_hal, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, beacon_info_handler, &g_wifi_hal, NULL, NULL);
     if (ret != 0) {
         wifi_hal_error_print("%s:%d: Failed to set beacon parameter for interface: %s error: %d(%s)\n", __func__, __LINE__, interface->name, ret, strerror(-ret));
         return -1;
@@ -9763,7 +9791,7 @@ int wifi_drv_set_supp_port(void *priv, int authorized)
         return -ENOBUFS;
     }
 
-    ret = send_and_recv(msg, NULL, NULL, NULL, NULL); 
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL); 
 
     if (ret == 0) {
         return 0;
@@ -10187,7 +10215,7 @@ int     wifi_drv_set_key(const char *ifname, void *priv, enum wpa_alg alg,
 
     nla_put_u8(msg, NL80211_ATTR_KEY_IDX, key_idx);
 
-    if ((ret = send_and_recv(msg, NULL, (void *)-1, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, NULL, (void *)-1, NULL, NULL))) {
         wifi_hal_error_print("%s:%d: Failed new key: %d (%s)\n", __func__, __LINE__, ret, strerror(-ret));
         return -1;
     }
@@ -10267,7 +10295,7 @@ int     wifi_drv_set_key(const char *ifname, void *priv, enum wpa_alg alg,
     }
     nla_put_u8(msg, NL80211_ATTR_KEY_IDX, params->key_idx);
 
-    if ((ret = send_and_recv(msg, NULL, (void *)-1, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, NULL, (void *)-1, NULL, NULL))) {
         wifi_hal_dbg_print("%s:%d: Failed new key: %d(%s)\n", __func__, __LINE__, ret, strerror(-ret));
         return -1;
     }
@@ -10309,7 +10337,7 @@ int     wifi_drv_set_key(const char *ifname, void *priv, enum wpa_alg alg,
         nla_nest_end(msg, types);
     }
 
-    if ((ret = send_and_recv(msg, NULL, (void *)-1, NULL, NULL))) {
+    if ((ret = nl80211_send_and_recv(msg, NULL, (void *)-1, NULL, NULL))) {
         wifi_hal_error_print("%s:%d: Failed to set key: %d (%s)\n", __func__, __LINE__, ret, strerror(-ret));
         return -1;
     }
