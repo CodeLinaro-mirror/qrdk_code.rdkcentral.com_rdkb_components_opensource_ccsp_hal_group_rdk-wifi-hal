@@ -2015,6 +2015,27 @@ exit:
     return ret;
 }
 
+#ifdef CONFIG_WIFI_EMULATOR
+static enum wpa_states wpa_sm_supplicant_sta_get_state(void *ctx)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+
+    wifi_interface_info_t *interface;
+
+    interface = (wifi_interface_info_t *)ctx;
+
+    return interface->wpa_s.wpa_state;
+}
+
+static void wpa_sm_supplicant_sta_cancel_auth_timeout(void *ctx)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    wifi_interface_info_t *interface;
+    interface = (wifi_interface_info_t *)ctx;
+    wpa_supplicant_cancel_auth_timeout(&interface->wpa_s);
+}
+#endif
+
 static void wpa_sm_sta_set_state(void *ctx, enum wpa_states state)
 {
     wifi_hal_dbg_print("%s:%d: Enter, state %d\n", __func__, __LINE__, state);
@@ -2024,8 +2045,10 @@ static void wpa_sm_sta_set_state(void *ctx, enum wpa_states state)
     wifi_vap_info_t *vap;
     wifi_bss_info_t bss;
     wifi_station_stats_t sta;
-
     interface = (wifi_interface_info_t *)ctx;
+#ifdef CONFIG_WIFI_EMULATOR
+    interface->wpa_s.wpa_state = state;
+#endif
     interface->u.sta.state = state;
     vap = &interface->vap_info;
 
@@ -2328,6 +2351,14 @@ void update_wpa_sm_params(wifi_interface_info_t *interface)
         ctx->msg_ctx = interface;
         ctx->set_state = wpa_sm_sta_set_state;
         ctx->get_state = wpa_sm_sta_get_state;
+        ctx->cancel_auth_timeout = wpa_sm_sta_cancel_auth_timeout;
+#ifdef CONFIG_WIFI_EMULATOR
+        if((sec->mode == wifi_security_mode_wpa3_personal) || (sec->mode == wifi_security_mode_wpa3_enterprise) ||
+                (sec->mode == wifi_security_mode_wpa3_transition)) {
+            ctx->get_state = wpa_sm_supplicant_sta_get_state;
+            ctx->cancel_auth_timeout = wpa_sm_supplicant_sta_cancel_auth_timeout;
+        }
+#endif
         ctx->deauthenticate = wpa_sm_sta_deauthenticate;
         ctx->set_key = wpa_sm_sta_set_key;
         ctx->get_network_ctx = wpa_sm_sta_get_network_ctx;
@@ -2336,13 +2367,15 @@ void update_wpa_sm_params(wifi_interface_info_t *interface)
         ctx->ether_send = wpa_sm_sta_ether_send;
         ctx->get_beacon_ie = wpa_sm_sta_get_beacon_ie;
         ctx->mlme_setprotection = wpa_sm_sta_mlme_setprotection;
-        ctx->cancel_auth_timeout = wpa_sm_sta_cancel_auth_timeout;
         ctx->key_mgmt_set_pmk = wpa_sm_sta_key_mgmt_set_pmk;
         ctx->add_pmkid = wpa_sm_sta_add_pmkid;
 
         interface->u.sta.wpa_sm = wpa_sm_init(ctx);
     }
-        
+#ifdef CONFIG_WIFI_EMULATOR
+    interface->wpa_s.wpa = interface->u.sta.wpa_sm;
+#endif
+
     sm = interface->u.sta.wpa_sm;
 
     memcpy(sm->bssid, backhaul->bssid, sizeof(mac_address_t));
@@ -2510,19 +2543,22 @@ void update_eapol_sm_params(wifi_interface_info_t *interface)
 
         ctx->ctx = interface;
         ctx->msg_ctx = interface;
-	ctx->eapol_send_ctx = interface;
-	ctx->preauth = 0;
-	ctx->eapol_done_cb = wpa_sm_eapol_notify_done;
-	ctx->eapol_send = wpa_sm_eapol_send;
-	ctx->aborted_cached = wpa_sm_eapol_aborted_cached;
-	ctx->port_cb = wpa_sm_eapol_port_cb;
-	ctx->cb = wpa_sm_eapol_cb;
-	ctx->status_cb = wpa_sm_eapol_status_cb;
-	ctx->eap_error_cb = wpa_sm_eapol_eap_error_cb;
-	ctx->cb_ctx = interface;
+        ctx->eapol_send_ctx = interface;
+        ctx->preauth = 0;
+        ctx->eapol_done_cb = wpa_sm_eapol_notify_done;
+        ctx->eapol_send = wpa_sm_eapol_send;
+        ctx->aborted_cached = wpa_sm_eapol_aborted_cached;
+        ctx->port_cb = wpa_sm_eapol_port_cb;
+        ctx->cb = wpa_sm_eapol_cb;
+        ctx->status_cb = wpa_sm_eapol_status_cb;
+        ctx->eap_error_cb = wpa_sm_eapol_eap_error_cb;
+        ctx->cb_ctx = interface;
 
-	interface->u.sta.wpa_sm->eapol = eapol_sm_init(ctx);
-
+        interface->u.sta.wpa_sm->eapol = eapol_sm_init(ctx);
+#ifdef CONFIG_WIFI_EMULATOR
+        interface->wpa_s.wpa->eapol = interface->u.sta.wpa_sm->eapol;
+        interface->wpa_s.eapol = interface->u.sta.wpa_sm->eapol;
+#endif
         eapol_sm_notify_portControl(interface->u.sta.wpa_sm->eapol, ForceAuthorized);
         eapol_sm_notify_eap_success(interface->u.sta.wpa_sm->eapol, 1);
         eapol_sm_notify_eap_fail(interface->u.sta.wpa_sm->eapol, 0);
