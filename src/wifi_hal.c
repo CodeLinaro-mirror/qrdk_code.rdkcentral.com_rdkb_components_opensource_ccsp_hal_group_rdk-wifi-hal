@@ -37,6 +37,10 @@
 #include "ap/rrm.h"
 #include "ap/neighbor_db.h"
 
+#ifdef CONFIG_WIFI_EMULATOR
+#include "config_supplicant.h"
+#endif
+
 #define MAC_ADDRESS_LEN 6
 
 #define RADIO_INDEX_ASSERT_RC(radioIndex, retcode) \
@@ -83,6 +87,9 @@
 static int g_fd_arr[MAX_VAP] = {0};
 static int g_IfIdx_arr[MAX_VAP] = {0};
 static unsigned char g_vapSmac[MAX_VAP][MAC_ADDRESS_LEN] = {'\0'};
+#ifdef CONFIG_WIFI_EMULATOR
+extern const struct wpa_driver_ops g_wpa_supplicant_driver_nl80211_ops;
+#endif
 
 INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
 {
@@ -197,11 +204,13 @@ INT wifi_hal_setApWpsPin(INT ap_index, char *wps_pin)
 
 INT wifi_hal_init()
 {
+#ifndef CONFIG_WIFI_EMULATOR
     unsigned int i;
     wifi_radio_info_t *radio;
     platform_get_radio_caps_t get_radio_caps_fn;
-    char *drv_name;
     platform_flags_init_t flags_init_fn;
+#endif
+    char *drv_name;
     wifi_hal_info_print("%s:%d: start\n", __func__, __LINE__);
     
     if ((drv_name = get_wifi_drv_name()) == NULL) {
@@ -225,7 +234,7 @@ INT wifi_hal_init()
     if (init_nl80211() != 0) {
         return RETURN_ERR;
     }
-
+#ifndef CONFIG_WIFI_EMULATOR
     if (create_ecomode_interfaces() != 0) {
         wifi_hal_error_print("%s:%d: Failed to create the ECO mode interfaces\n", __func__, __LINE__);
     }
@@ -237,7 +246,7 @@ INT wifi_hal_init()
     if (nl80211_init_radio_info() != 0) {
         return RETURN_ERR;
     }
-
+#endif
     if (eloop_init() < 0) {
         wifi_hal_error_print("%s:%d: Failed to setup eloop\n", __func__, __LINE__);
         close(g_wifi_hal.nl_event_fd);
@@ -248,7 +257,7 @@ INT wifi_hal_init()
         wifi_hal_error_print("%s:%d:ssp_main create failed\n", __func__, __LINE__);
         return RETURN_ERR;
     }
-
+#ifndef CONFIG_WIFI_EMULATOR
     if (eap_server_register_methods() != 0) {
         wifi_hal_error_print("%s:%d: failing to register eap server default methods\n", __func__, __LINE__);
         close(g_wifi_hal.nl_event_fd);
@@ -298,9 +307,13 @@ INT wifi_hal_init()
         wifi_hal_dbg_print("%s:%d: set platform specific flags\n", __func__, __LINE__);
         flags_init_fn((int *)&g_wifi_hal.platform_flags);
     }
+#endif
 
     wifi_hal_info_print("%s:%d: HOSTAP_VERSION: %d\n", __func__, __LINE__, HOSTAPD_VERSION);
 
+#ifdef CONFIG_WIFI_EMULATOR
+    rearrange_interfaces_map();
+#endif
     wifi_hal_info_print("%s:%d: done\n", __func__, __LINE__);
 
     return RETURN_OK;
@@ -887,7 +900,81 @@ INT wifi_hal_findNetworks(INT ap_index, wifi_channel_t *channel, wifi_bss_info_t
     return RETURN_OK;
 }
 
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+#ifdef CONFIG_WIFI_EMULATOR
+int deinit_wpa_supplicant(wifi_interface_info_t *interface)
+{
+    if (interface->wpa_s.p2pdev != NULL) {
+        free(interface->wpa_s.p2pdev);
+        interface->wpa_s.p2pdev = NULL;
+    }
+
+    if (interface->wpa_s.current_ssid != NULL) {
+        free(interface->wpa_s.current_ssid);
+        interface->wpa_s.current_ssid = NULL;
+    }
+
+    if (interface->wpa_s.conf != NULL) {
+        free(interface->wpa_s.conf);
+        interface->wpa_s.conf = NULL;
+    }
+
+    if (interface->wpa_s.current_bss != NULL) {
+        free(interface->wpa_s.current_bss);
+        interface->wpa_s.current_bss = NULL;
+    }
+
+    memset(&interface->wpa_s, 0, sizeof(struct wpa_supplicant));
+    return RETURN_OK;
+}
+
+int init_wpa_supplicant(wifi_interface_info_t *interface)
+{
+    interface->wpa_s.drv_flags |= WPA_DRIVER_FLAGS_SAE;
+    interface->wpa_s.drv_flags |= WPA_DRIVER_FLAGS_SME;
+    if (interface->wpa_s.p2pdev == NULL) {
+        interface->wpa_s.p2pdev = (struct wpa_supplicant *)malloc(sizeof(struct wpa_supplicant));
+        if (interface->wpa_s.p2pdev == NULL) {
+            wifi_hal_error_print("%s:%d: NULL Pointer \n", __func__, __LINE__);
+            return RETURN_ERR;
+        }
+        memset(interface->wpa_s.p2pdev, 0, sizeof(struct wpa_supplicant));
+    }
+
+    if (interface->wpa_s.current_ssid == NULL) {
+        interface->wpa_s.current_ssid = (struct wpa_ssid *)malloc(sizeof(struct wpa_ssid));
+        if (interface->wpa_s.current_ssid == NULL) {
+            wifi_hal_error_print("%s:%d: NULL Pointer \n", __func__, __LINE__);
+            return RETURN_ERR;
+        }
+        memset(interface->wpa_s.current_ssid, 0, sizeof(struct wpa_ssid));
+    }
+
+    if (interface->wpa_s.conf == NULL) {
+        interface->wpa_s.conf = (struct wpa_config*)malloc(sizeof(struct wpa_config));
+        if (interface->wpa_s.conf == NULL) {
+            wifi_hal_error_print("%s:%d: NULL Pointer \n", __func__, __LINE__);
+            return RETURN_ERR;
+        }
+        memset(interface->wpa_s.conf, 0, sizeof(struct wpa_config));
+    }
+
+    if (interface->wpa_s.conf->ssid == NULL) {
+        interface->wpa_s.conf->ssid = (struct wpa_ssid *)malloc(sizeof(struct wpa_ssid));
+        if (interface->wpa_s.conf->ssid == NULL) {
+            wifi_hal_error_print("%s:%d: NULL Pointer \n", __func__, __LINE__);
+            return RETURN_ERR;
+        }
+        memset(interface->wpa_s.conf->ssid, 0, sizeof(struct wpa_ssid));
+    }
+
+    interface->wpa_s.driver = &g_wpa_supplicant_driver_nl80211_ops;
+    dl_list_init(&interface->wpa_s.bss);
+
+    return RETURN_OK;
+}
+#endif
+
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE) && defined(KERNEL_NO_320MHZ_SUPPORT)
 INT _wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map);
 
 INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
@@ -943,13 +1030,13 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             index);
         return RETURN_ERR;
     }
-
+#ifndef CONFIG_WIFI_EMULATOR
     if (false == radio->radio_presence) {
        wifi_hal_info_print("%s:%d: radio index:%d skip vap create due to ECO mode\n", __func__,
            __LINE__, radio->index);
        return RETURN_OK;
     }
-
+#endif
     if ((pre_set_vap_params_fn = get_platform_pre_create_vap_fn()) != NULL) {
         wifi_hal_info_print("%s:%d: radio index:%d pre-create vap\n", __func__, __LINE__,
             radio->index);
@@ -1011,19 +1098,28 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             memcpy(vap->u.bss_info.bssid, interface->mac, sizeof(vap->u.bss_info.bssid));
         } else {
             wifi_hal_info_print("%s:%d: vap_enable_status:%d\n", __func__, __LINE__, vap->u.sta_info.enabled);
+#ifndef CONFIG_WIFI_EMULATOR
             memcpy(vap->u.sta_info.mac, interface->mac, sizeof(vap->u.sta_info.mac));
+#else
+            mac_addr_str_t sta_mac_str;
+            char *key = NULL;
+            memcpy(interface->mac, vap->u.sta_info.mac, sizeof(mac_address_t));
+            memcpy(interface->vap_info.u.sta_info.mac, vap->u.sta_info.mac, sizeof(mac_address_t));
+            key = to_mac_str(interface->vap_info.u.sta_info.mac, sta_mac_str);
+            wifi_hal_dbg_print("%s:%d: sta mac is : %s\n", __func__, __LINE__, key);
+#endif
         }
         memcpy((unsigned char *)&interface->vap_info, (unsigned char *)vap, sizeof(wifi_vap_info_t));
 
         wifi_hal_info_print("%s:%d: interface:%s set down\n", __func__, __LINE__, interface->name);
         nl80211_interface_enable(interface->name, false);
-
+#ifndef CONFIG_WIFI_EMULATOR
         if (vap->vap_mode == wifi_vap_mode_sta) {
             wifi_hal_info_print("%s:%d: interface:%s remove from bridge\n", __func__, __LINE__,
                 interface->name);
             nl80211_remove_from_bridge(interface->name);
         }
-
+#endif
         wifi_hal_info_print("%s:%d: interface:%s set mode:%d\n", __func__, __LINE__,
             interface->name, vap->vap_mode);
         if (nl80211_update_interface(interface) != 0) {
@@ -1188,6 +1284,22 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             interface->vap_info.vap_mode = vap->vap_mode;
 
         } else if (vap->vap_mode == wifi_vap_mode_sta) {
+#ifdef CONFIG_WIFI_EMULATOR
+            if (nl80211_create_bridge(interface->name, vap->bridge_name) != 0) {
+                wifi_hal_error_print("%s:%d: interface:%s failed to create bridge:%s\n",
+                        __func__, __LINE__, interface->name, vap->bridge_name);
+            }
+
+            nl80211_interface_enable(interface->name, false);
+            nl80211_set_mac(interface);
+            interface->vap_initialized = true;
+            nl80211_interface_enable(interface->name, true);
+            wifi_hal_info_print("%s:%d: interface:%s set operstate 1\n", __func__,
+                    __LINE__, interface->name);
+            wifi_drv_set_operstate(interface, 1);
+
+            nl80211_interface_enable(interface->name, true);
+#else
             //XXX set correct status after reconfigure and call conn status callback
             //nl80211_start_scan(interface);
             interface->vap_initialized = true;
@@ -1200,6 +1312,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                     interface->name);
                 nl80211_interface_enable(interface->name, false);
             }
+#endif
         }
 
         if (vap->vap_mode == wifi_vap_mode_ap) {
@@ -1240,6 +1353,15 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                     __LINE__, vap->vap_index, vap->u.bss_info.mgmtPowerControl);
             }
         }
+#ifdef CONFIG_WIFI_EMULATOR
+        //Init wpa-supplicant params.
+        if (vap->vap_mode == wifi_vap_mode_sta) {
+            deinit_wpa_supplicant(interface);
+            if (init_wpa_supplicant(interface) != RETURN_OK) {
+                wifi_hal_info_print("%s:%d: Error initializing supplicant params\n", __func__, __LINE__);
+            }
+        }
+#endif
     }
 
     if ((set_vap_params_fn = get_platform_create_vap_fn()) != NULL) {
@@ -1324,11 +1446,14 @@ INT wifi_hal_getRadioVapInfoMap(wifi_radio_index_t index, wifi_vap_info_map_t *m
         // and don't add radio interfaces to vap map
         if ((int)interface->vap_info.vap_index >= 0){
             memcpy(&map->vap_array[itr], &interface->vap_info, sizeof(wifi_vap_info_t));
-            if (strncmp((char *)map->vap_array[itr].vap_name, "mesh_sta", strlen("mesh_sta")) != 0) {
+            if (strncmp((char *)map->vap_array[itr].vap_name, "sim_sta", strlen("sim_sta")) == 0) {
+                memcpy(map->vap_array[itr].u.sta_info.mac, interface->mac, sizeof(map->vap_array[itr].u.sta_info.mac));
+            } else if (strncmp((char *)map->vap_array[itr].vap_name, "mesh_sta", strlen("mesh_sta")) != 0) {
                 memcpy(map->vap_array[itr].u.bss_info.bssid, interface->mac, sizeof(map->vap_array[itr].u.bss_info.bssid));
             } else {
                 memcpy(map->vap_array[itr].u.sta_info.mac, interface->mac, sizeof(map->vap_array[itr].u.sta_info.mac));
             }
+
             itr++;
         }
         interface = hash_map_get_next(radio->interface_map, interface);

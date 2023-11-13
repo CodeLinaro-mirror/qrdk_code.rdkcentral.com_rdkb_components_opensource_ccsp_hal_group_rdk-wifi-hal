@@ -286,3 +286,144 @@ int platform_get_radio_caps(wifi_radio_index_t index)
 {
     return 0;
 }
+
+INT wifi_getApAssociatedDeviceDiagnosticResult3(INT apIndex,
+    wifi_associated_dev3_t **associated_dev_array, UINT *output_array_size)
+{
+    return 0;
+}
+
+INT wifi_setRadioDfsAtBootUpEnable(INT radioIndex, BOOL enable) // Tr181
+{
+    return 0;
+}
+
+INT wifi_getRadioChannel(INT radioIndex, ULONG *output_ulong)
+{
+    return 0;
+}
+
+INT wifi_steering_eventRegister(wifi_steering_eventCB_t event_cb)
+{
+    return RETURN_OK;
+}
+
+int wifi_rrm_send_beacon_req(struct wifi_interface_info_t *interface, const u8 *addr,
+    u16 num_of_repetitions, u8 measurement_request_mode, u8 oper_class, u8 channel,
+    u16 random_interval, u16 measurement_duration, u8 mode, const u8 *bssid,
+    struct wpa_ssid_value *ssid, u8 *rep_cond, u8 *rep_cond_threshold, u8 *rep_detail,
+    const u8 *ap_ch_rep, unsigned int ap_ch_rep_len, const u8 *req_elem, unsigned int req_elem_len,
+    u8 *ch_width, u8 *ch_center_freq0, u8 *ch_center_freq1, u8 last_indication)
+{
+    return 0;
+}
+
+/* called by BTM API */
+int wifi_wnm_send_bss_tm_req(struct wifi_interface_info_t *interface, struct sta_info *sta,
+    u8 dialog_token, u8 req_mode, int disassoc_timer, u8 valid_int, const u8 *bss_term_dur,
+    const char *url, const u8 *nei_rep, size_t nei_rep_len, const u8 *mbo_attrs, size_t mbo_len)
+{
+    return 0;
+}
+
+int handle_wnm_action_frame(struct wifi_interface_info_t *interface, const mac_address_t sta,
+    struct ieee80211_mgmt *mgmt, size_t len)
+{
+    return 0;
+}
+
+int handle_rrm_action_frame(struct wifi_interface_info_t *interface, const mac_address_t sta,
+    const struct ieee80211_mgmt *mgmt, size_t len, int ssi_signal)
+{
+    return 0;
+}
+
+INT wifi_setApManagementFramePowerControl(INT apIndex, INT dBm)
+{
+    return 0;
+}
+
+int update_hostap_mlo(wifi_interface_info_t *interface)
+{
+    return 0;
+}
+
+int wifi_drv_set_ap_mlo(struct nl_msg *msg, void *priv, struct wpa_driver_ap_params *params)
+{
+    return 0;
+}
+
+void wifi_drv_get_phy_eht_cap_mac(struct eht_capabilities *eht_capab, struct nlattr **tb)
+{
+}
+
+INT wifi_steering_clientDisconnect(UINT steeringgroupIndex, INT apIndex, mac_address_t client_mac,
+    wifi_disconnectType_t type, UINT reason)
+{
+    return 0;
+}
+
+INT wifi_setProxyArp(INT apIndex, BOOL enabled)
+{
+    return 0;
+}
+
+INT wifi_setCountryIe(INT apIndex, BOOL enabled)
+{
+    return 0;
+}
+
+INT wifi_getLayer2TrafficInspectionFiltering(INT apIndex, BOOL *enabled)
+{
+    return 0;
+}
+
+INT wifi_getCountryIe(INT apIndex, BOOL *enabled)
+{
+    return 0;
+}
+
+INT wifi_setP2PCrossConnect(INT apIndex, BOOL disabled)
+{
+    return 0;
+}
+
+INT wifi_getDownStreamGroupAddress(INT apIndex, BOOL *disabled)
+{
+    return 0;
+}
+
+INT wifi_getProxyArp(INT apIndex, BOOL *enabled)
+{
+    return 0;
+}
+
+INT wifi_applyGASConfiguration(wifi_GASConfiguration_t *input_struct)
+{
+    return 0;
+}
+
+INT wifi_pushApHotspotElement(INT apIndex, BOOL enabled)
+{
+    return 0;
+}
+
+INT wifi_setBssLoad(INT apIndex, BOOL enabled)
+{
+    return 0;
+}
+
+INT wifi_getApInterworkingServiceEnable(INT apIndex, BOOL *output_bool)
+{
+    return 0;
+}
+
+INT wifi_sendActionFrame(INT apIndex, mac_address_t MacAddr, UINT frequency, UCHAR *frame, UINT len)
+{
+    return 0;
+}
+
+INT wifi_setDownStreamGroupAddress(INT apIndex, BOOL disabled)
+{
+    return 0;
+}

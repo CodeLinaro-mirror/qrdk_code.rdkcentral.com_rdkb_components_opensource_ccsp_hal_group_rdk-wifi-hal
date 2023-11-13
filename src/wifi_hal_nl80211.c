@@ -47,8 +47,34 @@
 #include "ap/sta_info.h"
 #include "ap/dfs.h"
 #include <sys/wait.h>
+#include <linux/if_ether.h>
+#include <netinet/ether.h>
+#include <linux/filter.h>
+#include <fcntl.h>
+
+#ifdef CONFIG_WIFI_EMULATOR
+#include "config_supplicant.h"
+#include "sme.h"
+#endif
+
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
+#include <rdk_nl80211_hal.h>
+#endif
+
+
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
+#include <rdk_nl80211_hal.h>
+#endif
 
 #define OVS_MODULE "/sys/module/openvswitch"
+#define ONEWIFI_TESTSUITE_TMPFILE "/tmp/onewifi_testsuite_configured"
+
+
+#ifdef WIFI_EMULATOR_CHANGE
+static unsigned char eapol_qos_info[] = {0x88,0x02,0x3c,0x00,0x04,0xf0,0x21,0x5f,0x03,0x7c,0xe2,0xdb,0xd1,0xe4,0xdf,0x53,0xe2,0xdb,0xd1,0xe4,0xdf,0x53,0x10,0x00,0x05,0x00};
+
+static unsigned char llc_info[] = {0xaa, 0xaa, 0x03, 0x00,0x00,0x00,0x88,0x8e};
+#endif
 
 static int scan_info_handler(struct nl_msg *msg, void *arg);
 
@@ -56,6 +82,14 @@ struct family_data {
     const char *group;
     int id;
 };
+
+struct nl_msg *nl80211_drv_cmd_msg(int nl80211_id, wifi_interface_info_t *intf, int flags, uint8_t cmd);
+
+int nl80211_send_and_recv(struct nl_msg *msg,
+             int (*valid_handler)(struct nl_msg *, void *),
+             void *valid_data,
+             int (*valid_finish_handler)(struct nl_msg *, void *),
+             void *valid_finish_data);
 
 #if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 struct phy_info_arg {
@@ -65,6 +99,35 @@ struct phy_info_arg {
     int failed;
     u8 dfs_domain;
 };
+#endif
+
+// Define the BPF filter.
+struct sock_filter bpf_filter[6] = {
+    //Load a Half word
+    { BPF_LD | BPF_H | BPF_ABS, 0, 0, 12 },
+    // Allow EAPOL
+    { BPF_JMP | BPF_JEQ | BPF_K, 3, 0, ETH_P_EAPOL},
+    // Allow 9001
+    { BPF_JMP | BPF_JEQ | BPF_K, 2, 0, 0x2329},
+    // Allow 9002
+    { BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 0x232A},
+    //Reject the packet
+    { BPF_RET | BPF_K, 0, 0, 0x00},
+    //Accpet the packet
+    { BPF_RET | BPF_K, 0, 0, 0xFFFFFFFF },
+};
+
+struct sock_fprog bpf = { 6, bpf_filter };
+
+#ifdef WIFI_EMULATOR_CHANGE
+typedef enum {
+    wlan_emu_msg_type_none,
+    wlan_emu_msg_type_emu80211,
+    wlan_emu_msg_type_cfg80211,
+    wlan_emu_msg_type_mac80211,
+    wlan_emu_msg_type_frm80211,
+    wlan_emu_msg_type_webconfig
+} wlan_emu_msg_type_t;
 #endif
 
 void prepare_interface_fdset(wifi_hal_priv_t *priv)
@@ -1624,101 +1687,43 @@ static void handle_probe_req_event_for_bm(wifi_interface_info_t *interface, stru
     pthread_mutex_unlock(&g_wifi_hal.steering_data_lock);
 }
 
-int process_mgmt_frame(struct nl_msg *msg, void *arg)
-{
-    wifi_interface_info_t *interface;
+#ifdef CMXB7_PORT
+int process_frame_mgmt(wifi_interface_info_t *interface, struct ieee80211_mgmt *mgmt, u16 reason, int sig_dbm, int snr, int phy_rate, unsigned int len) {
+#else
+int process_frame_mgmt(wifi_interface_info_t *interface, struct ieee80211_mgmt *mgmt, u16 reason, int sig_dbm, int phy_rate, unsigned int len) {
+#endif
+
     wifi_mgmtFrameType_t mgmt_type;
     wifi_direction_t dir;
-    struct genlmsghdr *gnlh;
-    struct nlattr *tb[NL80211_ATTR_MAX + 1], *attr;
-    unsigned int len;
     unsigned char cat;
-    struct ieee80211_mgmt *mgmt;
     unsigned short fc, stype;
     mac_address_t   sta, bmac = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     mac_addr_str_t  sta_mac_str, interface_mac_str, frame_da_str;
     wifi_vap_info_t *vap;
     bool drop = false;
-    u16 reason = 0;
     wifi_device_callbacks_t *callbacks;
     wifi_device_frame_hooks_t *hooks;
     struct sta_info *station = NULL;
     wifi_frame_t mgmt_frame;
-    int sig_dbm = -100;
     bool forward_frame = true;
-#if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT))
-    int phy_rate = 60;
+#ifdef WIFI_EMULATOR_CHANGE
+    static int fd_c = -1;
+    unsigned int msg_type = wlan_emu_msg_type_frm80211;
+    unsigned int msg_ops_type = 0;
+    unsigned char *c_buff;
+    unsigned char *frame_buff;
+    unsigned int total_len=0;
+    bool send_mgmt_to_char_dev = false;
 #endif
-#ifdef CMXB7_PORT
-    int snr = 0;
-#endif
 
-    gnlh = nlmsg_data(nlmsg_hdr(msg));
-    nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
-
-    interface = (wifi_interface_info_t *)arg;
-    vap = &interface->vap_info;
-
-    //wifi_hal_dbg_print("%s:%d: BSS Event %d (%s) received for %s\n", __func__, __LINE__,
-           //gnlh->cmd, nl80211_command_to_string(gnlh->cmd),
-           //interface->name);
-    
-    if ((gnlh->cmd != NL80211_CMD_FRAME) && (gnlh->cmd != NL80211_CMD_UNEXPECTED_FRAME)) {
-        wifi_hal_error_print("%s:%d: Unknown event\n", __func__, __LINE__);
-        return NL_SKIP;
-    }
-
-    if (gnlh->cmd == NL80211_CMD_UNEXPECTED_FRAME) {
-        union wpa_event_data event;
-
-        os_memset(&event, 0, sizeof(event));
-
-        event.rx_from_unknown.bssid = &interface->mac[0];
-
-        if (!tb[NL80211_ATTR_MAC]) {
-            wifi_hal_error_print("%s:%d: FAIL: No peer MAC address in RX_FROM_UNKNOWN event.\n", __func__, __LINE__);
-            return NL_SKIP;
-        }
-        event.rx_from_unknown.addr = nla_get_string(tb[NL80211_ATTR_MAC]);
-
-        event.rx_from_unknown.wds = 0;
-        
-        wifi_hal_dbg_print("%s%d: received spurious frame event on interface %s sent to hostapd.\n", __func__, __LINE__, interface->name);
-        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-        wpa_supplicant_event(&interface->u.ap.hapd, EVENT_RX_FROM_UNKNOWN, &event);
-        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-
-        return NL_SKIP;
-    }
-
-    if ((attr = tb[NL80211_ATTR_FRAME]) == NULL) {
-        wifi_hal_error_print("%s:%d: frame attribute absent ... dropping\n", __func__, __LINE__);
-        return NL_SKIP;
+    if (mgmt == NULL) {
+        return -1;
     }
 
     callbacks = get_hal_device_callbacks();
     hooks = get_device_frame_hooks();
-    mgmt = (struct ieee80211_mgmt *)nla_data(attr);
-    len = nla_len(attr);
+    vap = &interface->vap_info;
 
-    //my_print_hex_dump(len, mgmt);
-    if ((attr = tb[NL80211_ATTR_MAC]) == NULL) {
-        //;
-    }
-
-    if (tb[NL80211_ATTR_RX_SIGNAL_DBM]) {
-        sig_dbm = nla_get_u32(tb[NL80211_ATTR_RX_SIGNAL_DBM]);
-    }
-#if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT))
-    if (tb[NL80211_ATTR_RX_PHY_RATE_INFO]) {
-        phy_rate = nla_get_u32(tb[NL80211_ATTR_RX_PHY_RATE_INFO]);
-    }
-#endif
-#ifdef CMXB7_PORT
-    if (tb[NL80211_ATTR_RX_SNR_DB]) {
-        snr = (int)nla_get_u32(tb[NL80211_ATTR_RX_SNR_DB]);
-    }
-#endif
     if (memcmp(mgmt->da, interface->mac, sizeof(mac_address_t)) == 0) {
         memcpy(sta, mgmt->sa, sizeof(mac_address_t));
         dir = wifi_direction_uplink;
@@ -1737,7 +1742,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
             callbacks->analytics_callback("Dropping mgmt frame from interface:%s sta mac:%s frame da:%s",
                 interface_mac_str, sta_mac_str, frame_da_str);
         }
-        return NL_SKIP;
+        return -1;
     }
 
 
@@ -1753,6 +1758,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
             handle_auth_req_event_for_bm(interface, sta, sig_dbm);
         }
         remove_station_from_other_interfaces(interface, sta);
+#ifdef WIFI_EMULATOR_CHANGE
+        send_mgmt_to_char_dev = true;
+#endif
         break;
 
     case WLAN_FC_STYPE_ASSOC_REQ:
@@ -1763,6 +1771,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
             handle_assoc_req_event_for_bm(interface, mgmt, len, sta);
         }
         remove_station_from_other_interfaces(interface, sta);
+#ifdef WIFI_EMULATOR_CHANGE
+        send_mgmt_to_char_dev = true;
+#endif
         break;
 
     case WLAN_FC_STYPE_REASSOC_REQ:
@@ -1770,6 +1781,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         wifi_hal_dbg_print("%s:%d: Received reassoc frame from: %s\n", __func__, __LINE__,
                            to_mac_str(sta, sta_mac_str));
         remove_station_from_other_interfaces(interface, sta);
+#ifdef WIFI_EMULATOR_CHANGE
+        send_mgmt_to_char_dev = true;
+#endif
         break;
 
     case WLAN_FC_STYPE_ASSOC_RESP:
@@ -1787,6 +1801,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         if (is_core_acl_drop_mgmt_frame(interface, sta)) {
             return -1;
         }
+#ifdef WIFI_EMULATOR_CHANGE
+        send_mgmt_to_char_dev = true;
+#endif
         break;
 
     case WLAN_FC_STYPE_ACTION:
@@ -1812,17 +1829,15 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         default:
             break;
         }
+#ifdef WIFI_EMULATOR_CHANGE
+        send_mgmt_to_char_dev = true;
+#endif
         break;
 
     case WLAN_FC_STYPE_DISASSOC:
         mgmt_type = WIFI_MGMT_FRAME_TYPE_DISASSOC;
         wifi_hal_dbg_print("%s:%d: Received disassoc frame from: %s\n", __func__, __LINE__,
                            to_mac_str(sta, sta_mac_str));
-
-        if ((attr = tb[NL80211_ATTR_REASON_CODE]) != NULL) {
-            reason = nla_get_u16(attr);
-        }
-
         pthread_mutex_lock(&g_wifi_hal.hapd_lock);
         station = ap_get_sta(&interface->u.ap.hapd, sta);
         if (station) {
@@ -1842,6 +1857,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         if (callbacks->steering_event_callback != 0) {
             handle_disconnect_event_for_bm(interface, sta, mgmt_type, reason);
         }
+#ifdef WIFI_EMULATOR_CHANGE
+        send_mgmt_to_char_dev = true;
+#endif
         break;
 
     case WLAN_FC_STYPE_DEAUTH:
@@ -1852,11 +1870,6 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         if (callbacks->num_apDeAuthEvent_cbs == 0) {
             break;
         }
-
-        if ((attr = tb[NL80211_ATTR_REASON_CODE]) != NULL) {
-            reason = nla_get_u16(attr);
-        }
-
         for (int i = 0; i < callbacks->num_apDeAuthEvent_cbs; i++) {
             if (callbacks->apDeAuthEvent_cb[i] != NULL) {
                 callbacks->apDeAuthEvent_cb[i](vap->vap_index, to_mac_str(sta, sta_mac_str), reason);
@@ -1884,7 +1897,10 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         if (callbacks->steering_event_callback != 0) {
             handle_disconnect_event_for_bm(interface, sta, mgmt_type, reason);
         }
-        break;    
+#ifdef WIFI_EMULATOR_CHANGE
+        send_mgmt_to_char_dev = true;
+#endif
+        break;
 
     default:
         drop = true;
@@ -1893,7 +1909,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
 
     if (drop == true) {
         wifi_hal_error_print("%s:%d: unknown interface... dropping\n", __func__, __LINE__);
-        return NL_SKIP;
+        return -1;
     }
 
     if (callbacks->mgmt_frame_rx_callback &&
@@ -1909,7 +1925,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
 #ifdef WIFI_HAL_VERSION_3_PHASE2
         callbacks->mgmt_frame_rx_callback(vap->vap_index, &mgmt_frame);
 #else
-#if defined(RDK_ONEWIFI) && (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT))
+#if defined(RDK_ONEWIFI) && (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(TCHCBRV2_PORT) || defined(SCXER10_PORT))
         callbacks->mgmt_frame_rx_callback(vap->vap_index, sta, (unsigned char *)mgmt, len, mgmt_type, dir, sig_dbm, phy_rate);
 #else
         callbacks->mgmt_frame_rx_callback(vap->vap_index, sta, (unsigned char *)mgmt, len, mgmt_type, dir);
@@ -1918,7 +1934,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
 
         for (unsigned int i = 0; i < hooks->num_hooks; i++) {
             if (hooks->frame_hooks_fn[i](vap->vap_index, mgmt_type) == NL_SKIP) {
-                return NL_SKIP;
+                return -1;
             }
         }
     }
@@ -1940,8 +1956,162 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
     }
 
+#ifdef WIFI_EMULATOR_CHANGE
+    if (send_mgmt_to_char_dev == true) {
+        if ((access(ONEWIFI_TESTSUITE_TMPFILE, R_OK)) == 0) {
+            if (fd_c < 0) {
+                fd_c = open("/dev/rdkfmac_dev", O_RDWR);
+                if (fd_c < 0) {
+                    wifi_hal_info_print("%s:%d: failed to open to char dev\n", __func__, __LINE__);
+                }
+            }
+
+            if  (fd_c > 0) {
+                //wlan_emu_msg_type_t + wlan_emu_cfg80211_ops_type_t + sizeof(len) +(frame_len)  +  macaddr + client_macaddr
+                total_len = sizeof(msg_type) + sizeof(msg_ops_type) + sizeof(len) + (len) + sizeof(mac_address_t) + sizeof(mac_address_t);
+
+                c_buff = (unsigned char *)malloc(sizeof(unsigned char) * total_len);
+                if (c_buff != NULL) {
+                    memset(c_buff, 0, total_len);
+                    frame_buff = c_buff;
+                    memcpy(c_buff, &msg_type, sizeof(msg_type));
+                    c_buff += sizeof(msg_type);
+
+                    memcpy(c_buff, &msg_ops_type, sizeof(msg_ops_type));
+                    c_buff += sizeof(msg_ops_type);
+
+                    memcpy(c_buff, &len, sizeof(len));
+                    c_buff += sizeof(len);
+
+                    memcpy(c_buff, mgmt->sa, sizeof(mac_address_t));
+                    c_buff += sizeof(mac_address_t);
+
+                    memcpy(c_buff, mgmt->da, sizeof(mac_address_t));
+                    c_buff += sizeof(mac_address_t);
+
+                    memcpy(c_buff, mgmt, len);
+                    c_buff += len;
+
+                    if (write(fd_c, frame_buff, total_len) > 0) {
+                        //wifi_hal_dbg_print("%s:%d: write succesful bytes written : %d for msg_ops_type : %d\n", __func__, __LINE__, total_len, msg_ops_type);
+                    }
+                    free(frame_buff);
+                }
+                close(fd_c);
+                fd_c = -1;
+            }
+        }
+    }
+
+#endif
+
+    return -1;
+}
+
+int process_mgmt_frame(struct nl_msg *msg, void *arg)
+{
+    wifi_interface_info_t *interface;
+    struct genlmsghdr *gnlh;
+    struct nlattr *tb[NL80211_ATTR_MAX + 1], *attr;
+    unsigned int len;
+    struct ieee80211_mgmt *mgmt = NULL;
+    u16 reason = 0;
+    int sig_dbm = -100;
+    int phy_rate = 60;
+#ifdef CMXB7_PORT
+    int snr = 0;
+#endif
+
+    gnlh = nlmsg_data(nlmsg_hdr(msg));
+    nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
+
+    interface = (wifi_interface_info_t *)arg;
+
+    if ((gnlh->cmd != NL80211_CMD_FRAME) && (gnlh->cmd != NL80211_CMD_UNEXPECTED_FRAME)) {
+        wifi_hal_error_print("%s:%d: Unknown event\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (gnlh->cmd == NL80211_CMD_UNEXPECTED_FRAME) {
+        union wpa_event_data event;
+
+        os_memset(&event, 0, sizeof(event));
+
+        event.rx_from_unknown.bssid = &interface->mac[0];
+
+        if (!tb[NL80211_ATTR_MAC]) {
+            wifi_hal_error_print("%s:%d: FAIL: No peer MAC address in RX_FROM_UNKNOWN event.\n", __func__, __LINE__);
+            return NL_SKIP;
+        }
+        event.rx_from_unknown.addr = nla_get_string(tb[NL80211_ATTR_MAC]);
+
+        event.rx_from_unknown.wds = 0;
+
+        wifi_hal_dbg_print("%s%d: received spurious frame event on interface %s sent to hostapd.\n", __func__, __LINE__, interface->name);
+        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+        wpa_supplicant_event(&interface->u.ap.hapd, EVENT_RX_FROM_UNKNOWN, &event);
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+        return NL_SKIP;
+    }
+
+    if ((attr = tb[NL80211_ATTR_FRAME]) == NULL) {
+        wifi_hal_error_print("%s:%d: frame attribute absent ... dropping\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+    mgmt = (struct ieee80211_mgmt *)nla_data(attr);
+    len = nla_len(attr);
+
+    //my_print_hex_dump(len, mgmt);
+    if ((attr = tb[NL80211_ATTR_MAC]) == NULL) {
+        //;
+    }
+
+    if (tb[NL80211_ATTR_RX_SIGNAL_DBM]) {
+        sig_dbm = nla_get_u32(tb[NL80211_ATTR_RX_SIGNAL_DBM]);
+    }
+#if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(TCHCBRV2_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT))
+    if (tb[NL80211_ATTR_RX_PHY_RATE_INFO]) {
+        phy_rate = nla_get_u32(tb[NL80211_ATTR_RX_PHY_RATE_INFO]);
+    }
+#endif
+    if ((attr = tb[NL80211_ATTR_REASON_CODE]) != NULL) {
+        reason = nla_get_u16(attr);
+    }
+#ifdef CMXB7_PORT
+    if (tb[NL80211_ATTR_RX_SNR_DB]) {
+        snr = (int)nla_get_u32(tb[NL80211_ATTR_RX_SNR_DB]);
+    }
+
+    if (process_frame_mgmt(interface, mgmt, reason, sig_dbm, snr, phy_rate, len) < 0) {
+        return NL_SKIP;
+    }
+#else
+    if (process_frame_mgmt(interface, mgmt, reason, sig_dbm, phy_rate, len) < 0) {
+        return NL_SKIP;
+    }
+#endif
+
     return NL_SKIP;
 }
+
+#ifdef WIFI_EMULATOR_CHANGE
+char extra_mgmt[68] = { 0x10, 0xA7, 0x61, 0x04, 0xE9, 0x02, 0x00, 0x00, 0xE5, 0xE7, 0xDE, 0xE9, 
+    0x84, 0x00, 0x02, 0x02, 
+    0x0E, 0x00, 0x88, 0x00, 0x01, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00,
+    0x02, 0x80, 0x00, 0x00, 0x0B, 0x10, 0x00, 0x00, 0x00, 0x00, 0x20, 0xA2, 0x01, 0x00, 0xBE, 0x05,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x04, 0xB0, 0x04, 0x5B, 0x3F,
+    0x00, 0x00, 0x00, 0x00 };
+
+char mgmt_fcs[4] = { 0x33, 0x0E, 0xD1, 0x88 };
+
+char extra_data[66] = { 0x75, 0xEB, 0x15, 0x03, 0xE7, 0x02, 0x00, 0x00, 0xE4, 0xE7, 0xDF, 0xDF,
+    0x38, 0x00, 0x02, 0x01,
+    0x16, 0x00, 0x87, 0x00, 0x01, 0x9B, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00,
+    0x02, 0x80, 0x00, 0x01, 0x0B, 0x10, 0x00, 0x00, 0x00, 0x00, 0x63, 0xEA, 0x01, 0x00, 0x6E, 0x02,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xEB, 0x13, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00 };
+#endif
 
 void recv_data_frame(wifi_interface_info_t *interface)
 {
@@ -1954,6 +2124,9 @@ void recv_data_frame(wifi_interface_info_t *interface)
     mac_address_t sta;
     union wpa_event_data event;
     struct ieee802_1x_hdr *hdr;
+#ifdef WIFI_EMULATOR_CHANGE
+    static int fd_c = -1;
+#endif
 
     vap = &interface->vap_info;
     saddr_len = sizeof(saddr);
@@ -1983,6 +2156,143 @@ void recv_data_frame(wifi_interface_info_t *interface)
             buflen);
         return;
     }
+#ifdef WIFI_EMULATOR_CHANGE
+    if ((access(ONEWIFI_TESTSUITE_TMPFILE, R_OK)) == 0) {
+        struct ethhdr ethhdr;
+        memcpy(&ethhdr, buff, sizeof(struct ethhdr));
+
+        if (ethhdr.h_proto == ntohs(9001)) {
+            if (vap->vap_mode == wifi_vap_mode_ap) {
+                int ret;
+                struct nl_msg *msg;
+                unsigned char *data;
+                size_t shift, len;
+                u16 rtap_len;
+                struct ieee80211_mgmt *mgmt = NULL;
+                mac_address_t bmac = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+
+                rtap_len = WPA_GET_BE16(buff + sizeof(struct ethhdr) + 2);
+                shift = sizeof(struct ethhdr) + ntohs(rtap_len);
+                len  = buflen - shift;
+
+                char rssi = *(buff + sizeof(struct ethhdr) + 15);
+
+                mgmt = (struct ieee80211_mgmt *)(buff + shift);
+
+                if ((memcmp(mgmt->da, bmac, sizeof(mac_address_t)) != 0) && (memcmp(mgmt->da, interface->mac, sizeof(mac_address_t)) != 0))
+                    return;
+
+                // 66 Broadcom SW+HW headers + 2 pad + 4 fcs
+                data = (unsigned char*)calloc(len + 68 + 4, sizeof(unsigned char));
+
+                if (data == NULL)
+                    return;
+
+                memcpy(data, extra_mgmt, 68);
+                memcpy(data + 68, buff + shift, len);
+                memcpy(data + 68 + len, mgmt_fcs, 4);
+
+                // Update len for Broadcom header
+                data[12] = len + 20;
+                data[6] = interface->phy_index;
+                // RSSI + antenas rssi
+                data[4] = rssi;
+                data[8] = rssi + 2;
+                data[9] = rssi + 4;
+                data[10] = rssi + 1;
+                data[11] = rssi - 3;
+
+                if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_SEND_USR_PACKET)) == NULL) {
+                    wifi_hal_error_print("%s:%d: Failed to create message\n", __func__, __LINE__);
+                } else {
+                    nla_put(msg, NL80211_ATTR_FRAME, len + 68 + 4, data);
+
+                    ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+                    if (ret != 0) {
+                        wifi_hal_error_print("%s:%d: Failed to send packet for interface: %s error: %d(%s)\n", __func__, __LINE__, interface->name, ret, strerror(-ret));
+                    }
+                }
+
+                free(data);
+            }
+
+            return;
+        }
+
+        if (ethhdr.h_proto == ntohs(9002)) {
+            int ret;
+            unsigned char *data;
+            struct nl_msg *msg;
+            struct sta_info *station;
+            size_t shift, len;
+            u16 rtap_len;
+            mac_addr_str_t mac_str;
+            int proto;
+            char rssi;
+
+            rtap_len = WPA_GET_BE16(buff + sizeof(struct ethhdr) + 2);
+            shift = sizeof(struct ethhdr) + ntohs(rtap_len);
+            len  = buflen - shift;
+
+            memcpy(sta, buff + shift + 10, sizeof(mac_address_t));
+            //Check if not from us and to us
+            if ((memcmp(sta, interface->mac, sizeof(mac_address_t)) == 0) ||
+                (memcmp(buff + shift + 4, interface->mac, sizeof(mac_address_t)) != 0)) {
+                return;
+            }
+
+            station = ap_get_sta(&interface->u.ap.hapd, sta);
+            proto = WPA_GET_BE16(buff + shift + 32);
+            if ((proto == ETH_P_EAPOL)) {
+                //Shift for QoS+LLC headers
+                hdr = (struct ieee802_1x_hdr *)(buff + shift + 34);
+
+                wifi_hal_dbg_print("%s:%d: EAPOL version:%d type:%d length:%d from: %s\n", __func__, __LINE__,
+                    hdr->version, hdr->type, hdr->length, to_mac_str(sta, mac_str));
+            } else if (!station || !(station->flags & WLAN_STA_AUTHORIZED)) {
+                return;
+            }
+
+            rssi = *(buff + sizeof(struct ethhdr) + 15);
+
+            // 66 is Broadcom SW+HW headers
+            data = (unsigned char*) calloc(len + 66, sizeof(unsigned char));
+
+            if (data == NULL) {
+                return;
+            }
+
+            memcpy(data, extra_data, 66);
+            memcpy(data + 66, buff + shift, len);
+            // Update len for Broadcom header
+            data[12] = len + 20;
+            data[6] = interface->phy_index;
+            // RSSI + antenas rssi
+            data[4] = rssi;
+            data[8] = rssi + 2;
+            data[9] = rssi + 4;
+            data[10] = rssi + 1;
+            data[11] = rssi - 3;
+
+
+
+            if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_SEND_USR_PACKET)) == NULL) {
+                wifi_hal_error_print("%s:%d: Failed to create message\n", __func__, __LINE__);
+            } else {
+                nla_put(msg, NL80211_ATTR_FRAME, len + 66, data);
+
+                ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+                if (ret != 0) {
+                    wifi_hal_error_print("%s:%d: Failed to send packet for interface: %s error: %d(%s)\n", __func__, __LINE__, interface->name, ret, strerror(-ret));
+                }
+            }
+
+            free(data);
+
+            return;
+        }
+    }
+#endif
 
     eth_hdr = (struct ieee8023_hdr *)buff;
 
@@ -2019,6 +2329,61 @@ void recv_data_frame(wifi_interface_info_t *interface)
         event.eapol_rx.src = (unsigned char *)&sta;
         event.eapol_rx.data = (unsigned char *)hdr;
         event.eapol_rx.data_len = buflen - sizeof(struct ieee8023_hdr);
+        //Capture the EAPOL frames 2 and 4 on AP
+#ifdef WIFI_EMULATOR_CHANGE
+        if ((access(ONEWIFI_TESTSUITE_TMPFILE, R_OK)) == 0) {
+            if (fd_c < 0) {
+                fd_c = open("/dev/rdkfmac_dev", O_RDWR);
+                if (fd_c < 0) {
+                    wifi_hal_info_print("%s:%d: failed to open to char dev\n", __func__, __LINE__);
+                }
+            }
+            if (fd_c > 0) {
+                unsigned char c_buff[2048];
+                unsigned char *t_buff = c_buff;
+                unsigned int type = wlan_emu_msg_type_frm80211, ops_type = 0;
+                memset(t_buff, 0, 2048);
+                memcpy(t_buff, &type, sizeof(unsigned int));
+                t_buff += sizeof(unsigned int);
+
+                memcpy(t_buff, &ops_type, sizeof(unsigned int));
+                t_buff += sizeof(unsigned int);
+
+                unsigned int len = buflen + sizeof(eapol_qos_info) + sizeof(llc_info);
+                memcpy(t_buff, &len, sizeof(unsigned int));
+                t_buff += sizeof(unsigned int);
+
+                memcpy(t_buff, eth_hdr->src, ETH_ALEN);
+                t_buff += ETH_ALEN;
+
+                memcpy(t_buff, eth_hdr->dest, ETH_ALEN);
+                t_buff += ETH_ALEN;
+
+                memcpy(eapol_qos_info+4, eth_hdr->dest, ETH_ALEN);
+                memcpy(eapol_qos_info+10, eth_hdr->src, ETH_ALEN);
+                memcpy(eapol_qos_info+10+ETH_ALEN, eth_hdr->src, ETH_ALEN);
+                memcpy(t_buff, eapol_qos_info, sizeof(eapol_qos_info));
+                t_buff += sizeof(eapol_qos_info);
+
+                memcpy(t_buff, llc_info, sizeof(llc_info));
+                t_buff += sizeof(llc_info);
+
+                unsigned char *eapol_tmp_buff = NULL;
+
+                eapol_tmp_buff = buff + 14;
+
+                memcpy(t_buff, eapol_tmp_buff, len);
+
+                if (write(fd_c, c_buff, 2048) > 0) {
+//                    wifi_hal_dbg_print("%s:%d: write succesful bytes written : %d for EAPOL data\n", __func__, __LINE__, len);
+                }
+
+                close(fd_c);
+                fd_c = -1;
+            }
+        }
+#endif
+
         pthread_mutex_lock(&g_wifi_hal.hapd_lock);
         wpa_supplicant_event(&interface->u.ap.hapd, EVENT_EAPOL_RX, &event);
         pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
@@ -2179,20 +2544,25 @@ void recv_link_status()
                                     }
                                     if (interface->u.ap.br_sock_fd == 0) {
                                         wifi_hal_info_print("%s:%d: %s BRIDGE IS CREATED\n", __func__, __LINE__, interface->vap_info.bridge_name);
-                                        sock_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_EAPOL));
+                                        sock_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
 
                                         if (sock_fd < 0) {
                                             wifi_hal_error_print("%s:%d: Failed to open raw socket on bridge: %s\n", __func__, __LINE__, interface->vap_info.bridge_name);
                                         } else {
                                             memset(&sockaddr, 0, sizeof(struct sockaddr_ll));
                                             sockaddr.sll_family   = AF_PACKET;
-                                            sockaddr.sll_protocol = htons(ETH_P_EAPOL);
+                                            sockaddr.sll_protocol = htons(ETH_P_ALL);
                                             sockaddr.sll_ifindex  = if_nametoindex(interface->vap_info.bridge_name);
 
+                                            if (setsockopt(sock_fd, SOL_SOCKET, SO_ATTACH_FILTER, &bpf, sizeof(bpf)) < 0) {
+                                                wifi_hal_error_print("%s:%d: Error in setting sockopt err:%d\n", __func__, __LINE__, errno);
+                                                close(sock_fd);
+                                                break;
+                                            }
                                             if (bind(sock_fd, (struct sockaddr *)&sockaddr, sizeof(sockaddr)) < 0) {
                                                 wifi_hal_error_print("%s:%d: Error binding to interface, err:%d\n", __func__, __LINE__, errno);
                                                 close(sock_fd);
-                                            } else {
+                                            } else { 
                                                 interface->u.ap.br_sock_fd = sock_fd;
                                                 interface->bridge_configured = true;
                                             }
@@ -2910,6 +3280,72 @@ int nl80211_remove_from_ovs_bridge(const char *if_name)
             }
         }
     }
+    return 0;
+}
+
+int nl80211_set_mac(wifi_interface_info_t *interface)
+{
+    int ret;
+    struct nl_sock *sk;
+    struct nl_cache *link_cache;
+    struct rtnl_link *device;
+    struct nl_addr* addr;
+    struct rtnl_link *newlink;
+    mac_addr_str_t mac_str;
+    wifi_vap_info_t *vap;
+
+    vap = &interface->vap_info;
+
+    wifi_hal_error_print("%s:%d Change mac for %s to %s \n", __func__, __LINE__, interface->name,
+            to_mac_str(vap->u.sta_info.mac, mac_str));
+
+    sk = nl_socket_alloc();
+    if (sk == NULL) {
+        wifi_hal_error_print("%s:%d Failed to allocate the socket\n", __func__, __LINE__);
+        return -1;
+    }
+
+    if (nl_connect(sk, NETLINK_ROUTE)) {
+        wifi_hal_error_print("%s:%d Unable to connect socket", __func__, __LINE__);
+        nl_socket_free(sk);
+        return -1;
+    }
+
+    if (rtnl_link_alloc_cache(sk, AF_UNSPEC, &link_cache)) {
+        wifi_hal_error_print("%s:%d Unable to allocate cache", __func__, __LINE__);
+        nl_socket_free(sk);
+        return -1;
+    }
+
+    nl_cache_refill(sk, link_cache);
+
+    device = rtnl_link_get_by_name(link_cache, interface->name);
+
+    newlink = rtnl_link_alloc();
+
+    if (newlink == NULL) {
+        wifi_hal_error_print("%s:%d Unable to allocate cache", __func__, __LINE__);
+        rtnl_link_put(device);
+        nl_cache_free(link_cache);
+        nl_socket_free(sk);
+        return NLE_NOMEM;
+    }
+
+    addr = nl_addr_build(AF_LLC, ether_aton(to_mac_str(vap->u.sta_info.mac, mac_str)), ETH_ALEN);
+    rtnl_link_set_addr(newlink, addr);
+
+    ret = rtnl_link_change(sk, device, newlink, NLM_F_CREATE | NLM_F_REPLACE);
+
+    if (!ret) {
+        wifi_hal_error_print("%s:%d Change mac for %s ret %d\n", __func__, __LINE__, interface->name, ret);
+    }
+
+    nl_addr_put(addr);
+    rtnl_link_put(device);
+    rtnl_link_put(newlink);
+    nl_cache_free(link_cache);
+    nl_socket_free(sk);
+
     return 0;
 }
 
@@ -4351,7 +4787,10 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     struct nlattr *tb[NL80211_ATTR_MAX + 1];
     struct genlmsghdr *gnlh;
     //unsigned int *cmd;
-    unsigned int j, phy_index;
+#if !defined(VNTXER5_PORT)
+    unsigned int j;
+#endif
+    unsigned int phy_index = 0;
     int rdk_radio_index;
 #if defined(VNTXER5_PORT)
     int existing_radio_found = 0;
@@ -4373,7 +4812,20 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     }
 #endif
 
+#ifdef CONFIG_WIFI_EMULATOR
+    static unsigned int interface_radio_index = 0;
+    unsigned int tidx = 0, check = 0;
+    sscanf(nla_get_string(tb[NL80211_ATTR_WIPHY_NAME]), "wsim%d%n", &tidx, &check);
+    if (check > 0) {
+        phy_index = nla_get_u32(tb[NL80211_ATTR_WIPHY]);
+        update_interfaces_map(phy_index, interface_radio_index);
+        interface_radio_index++;
+    }
+    wifi_hal_info_print("%s:%d phy_index received is %d\n", __func__, __LINE__, phy_index);
+#else
     phy_index = nla_get_u32(tb[NL80211_ATTR_WIPHY]);
+#endif //CONFIG_WIFI_EMULATOR
+
     rdk_radio_index = get_rdk_radio_index(phy_index);
 
     if ( rdk_radio_index == -1 ) {
@@ -4845,6 +5297,9 @@ int interface_info_handler(struct nl_msg *msg, void *arg)
         radio = get_radio_by_phy_index(nla_get_u32(tb[NL80211_ATTR_WIPHY]));
 
         if (radio != NULL && tb[NL80211_ATTR_IFNAME]) {
+#ifdef CONFIG_WIFI_EMULATOR
+            update_interface_names(nla_get_u32(tb[NL80211_ATTR_WIPHY]), nla_get_string(tb[NL80211_ATTR_IFNAME]));
+#endif
             interface = hash_map_get_first(radio->interface_map);
             while (interface != NULL) {
                 if (strcmp(interface->name, nla_get_string(tb[NL80211_ATTR_IFNAME])) == 0) {
@@ -4860,7 +5315,6 @@ int interface_info_handler(struct nl_msg *msg, void *arg)
                 hash_map_remove(radio->interface_map, interface->name);
             }
             interface->phy_index = radio->index;
-
             vap = &interface->vap_info;
 
             if (tb[NL80211_ATTR_IFINDEX]) {
@@ -5334,6 +5788,9 @@ int init_nl80211()
     // dump all phy info
     g_wifi_hal.num_radios = 0;
     memset((unsigned char *)g_wifi_hal.radio_info, 0, MAX_NUM_RADIOS*sizeof(wifi_radio_info_t));
+#ifdef CONFIG_WIFI_EMULATOR
+    init_interface_map();
+#endif
 #if !defined(VNTXER5_PORT)
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, NLM_F_DUMP, NL80211_CMD_GET_WIPHY);
     if (msg == NULL) {
@@ -5436,7 +5893,6 @@ int init_nl80211()
             return -1;
         }
         nla_put_u32(msg, NL80211_ATTR_WIPHY, radio->index);
-    
         if (nl80211_send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL)) {
             return -1;
         }
@@ -6573,144 +7029,793 @@ int nl80211_disconnect_sta(wifi_interface_info_t *interface)
     return -1;
 }
 
-int nl80211_connect_sta(wifi_interface_info_t *interface)
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
+typedef struct {
+    const char *str;
+    uint32_t standard;
+} standard_mapping_t;
+
+static standard_mapping_t standard_map[] = {
+    { "", RDK_VENDOR_NL80211_STANDARD_NONE},
+    { "a", RDK_VENDOR_NL80211_STANDARD_A },
+    { "b", RDK_VENDOR_NL80211_STANDARD_B },
+    { "g", RDK_VENDOR_NL80211_STANDARD_G },
+    { "n", RDK_VENDOR_NL80211_STANDARD_N },
+    { "ac", RDK_VENDOR_NL80211_STANDARD_AC },
+    { "ad", RDK_VENDOR_NL80211_STANDARD_AD },
+    { "ax", RDK_VENDOR_NL80211_STANDARD_AX },
+#ifdef CONFIG_IEEE80211BE
+    { "be", RDK_VENDOR_NL80211_STANDARD_BE },
+#endif /* CONFIG_IEEE80211BE */
+};
+
+static void str_to_standard(const char *str, uint32_t *standard)
+{
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(standard_map); i++) {
+        if (strcmp(standard_map[i].str, str) == 0) {
+            *standard = standard_map[i].standard;
+            return;
+        }
+    }
+}
+
+static void wl_cfgvendor_get_station_bw(wifi_associated_dev3_t *sta_info, u8 *bw)
+{
+    switch (atoi(sta_info->cli_OperatingChannelBandwidth)) {
+        case 20: *bw = RDK_VENDOR_NL80211_CHAN_WIDTH_20; break;
+        case 40: *bw = RDK_VENDOR_NL80211_CHAN_WIDTH_40; break;
+        case 80: *bw = RDK_VENDOR_NL80211_CHAN_WIDTH_80; break;
+        case 160: *bw = RDK_VENDOR_NL80211_CHAN_WIDTH_160; break;
+#ifdef CONFIG_IEEE80211BE
+        case 320: *bw = RDK_VENDOR_NL80211_CHAN_WIDTH_320; break;
+#endif /* CONFIG_IEEE80211BE */
+        default: *bw = 0; break;
+    }
+}
+
+static int wifi_hal_emu_set_assoc_clients_stats_data(unsigned int vap_index, bool emu_state, wifi_associated_dev3_t *stats, unsigned int count, wifi_interface_info_t *interface)
+{
+    wifi_hal_dbg_print("%s:%d: value of vap index %d emu_enable %d and count is %d\n", __func__, __LINE__, vap_index, emu_state, count);
+    if (stats == NULL) {
+        wifi_hal_error_print("%s:%d: Stats is NULL\n", __func__, __LINE__);
+        return -1;
+    }
+
+    for (int i = 0; i < count; i++) {
+        u8 bw;
+        uint32_t standard = 0;
+        struct nl_msg *msg;
+        struct nlattr *nlattr_vendor = NULL, *nlattr_sta_info = NULL;
+        ULLONG cli_DataFramesSentAck = 0, cli_PacketsReceived = 0,
+            cli_ErrorsSent = 0, cli_FailedRetransCount = 0,
+            cli_RetryCount = 0, cli_BytesSent = 0, cli_BytesReceived = 0;
+
+        cli_DataFramesSentAck = stats[i].cli_DataFramesSentAck;
+        cli_PacketsReceived = stats[i].cli_PacketsReceived;
+        cli_ErrorsSent = stats[i].cli_ErrorsSent;
+        cli_FailedRetransCount = stats[i].cli_FailedRetransCount;
+        cli_RetryCount = stats[i].cli_RetryCount;
+        cli_BytesSent = stats[i].cli_BytesSent;
+        cli_BytesReceived = stats[i].cli_BytesReceived;
+
+        // Create the vendor-specific command message
+        msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST, RDK_VENDOR_NL80211_SUBCMD_SET_STATION_EMU);
+        if (msg == NULL) {
+            wifi_hal_error_print("%s:%d: Failed to create NL command\n", __func__, __LINE__);
+            return -1;
+        }
+        /*
+         * message format for each client stats
+         *
+         *  NL80211_ATTR_VENDOR_DATA
+         *  RDK_VENDOR_ATTR_EMU_ENABLE
+         *  RDK_VENDOR_ATTR_VAP_INDEX
+         *  RDK_VENDOR_ATTR_SURVEY_INFO
+         *      Client stats //nlattr_sta_info_msg
+         * */
+
+        nlattr_vendor = nla_nest_start(msg, NL80211_ATTR_VENDOR_DATA);
+        if (nla_put_u32(msg, RDK_VENDOR_ATTR_EMU_ENABLE, emu_state) < 0) {
+            wifi_hal_error_print("%s:%d: Failed to set emu enable\n", __func__, __LINE__);
+            nlmsg_free(msg);
+            return -1;
+        }
+
+        if (nla_put_u32(msg, RDK_VENDOR_ATTR_VAP_INDEX, vap_index) < 0) {
+            wifi_hal_error_print("%s:%d: Failed to set vap index\n", __func__, __LINE__);
+            nlmsg_free(msg);
+            return -1;
+        }
+
+        if (nla_put_u32(msg, RDK_VENDOR_ATTR_STA_NUM, i) < 0) {
+            wifi_hal_error_print("%s:%d: Failed to RDK_VENDOR_ATTR_STA_NUM \n", __func__, __LINE__);
+            nlmsg_free(msg);
+            return -1;
+        }
+
+        if (nla_put(msg, RDK_VENDOR_ATTR_MAC, ETHER_ADDR_LEN, stats[i].cli_MACAddress) < 0) {
+            wifi_hal_error_print("%s:%d: Failed to add station mac attribute for vap index %d\n", __func__, __LINE__, vap_index);
+            nlmsg_free(msg);
+            return -1;
+        }
+
+        nlattr_sta_info = nla_nest_start(msg, RDK_VENDOR_ATTR_STA_INFO);
+        if (!nlattr_sta_info) {
+            wifi_hal_error_print("%s:%d: Failed to add station list attribute for vap index %d\n", __func__, __LINE__, vap_index);
+            nlmsg_free(msg);
+            return -1;
+        }
+
+        wl_cfgvendor_get_station_bw(&stats[i], &bw);
+        str_to_standard(stats[i].cli_OperatingStandard, &standard);
+
+        if (nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS, stats[i].cli_AuthenticationState) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST, stats[i].cli_LastDataUplinkRate) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_TX_BITRATE_LAST, stats[i].cli_LastDataDownlinkRate) < 0 ||
+            nla_put_s32(msg, RDK_VENDOR_ATTR_STA_INFO_SIGNAL_AVG, stats[i].cli_RSSI) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES_PERCENT, stats[i].cli_Retransmissions) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_OPER_STANDARD, standard) < 0 ||
+            nla_put_u8(msg, RDK_VENDOR_ATTR_STA_INFO_OPER_CHANNEL_BW, bw) < 0 ||
+            nla_put_s32(msg, RDK_VENDOR_ATTR_STA_INFO_SNR, stats[i].cli_SNR) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_ACK, cli_DataFramesSentAck) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_TX_RATE_MAX, stats[i].cli_MaxDownlinkRate) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_STA_INFO_TX_BYTES64, cli_BytesSent) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_RX_RATE_MAX, stats[i].cli_MaxUplinkRate) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_STA_INFO_RX_BYTES64, cli_BytesReceived) < 0 ||
+            nla_put_u8(msg, RDK_VENDOR_ATTR_STA_INFO_SPATIAL_STREAM_NUM, stats[i].cli_activeNumSpatialStreams) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES, stats[i].cli_TxFrames) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_STA_INFO_RX_PACKETS64, cli_PacketsReceived) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_STA_INFO_TX_ERRORS, cli_ErrorsSent) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES, stats[i].cli_RxRetries) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_STA_INFO_TX_FAILED_RETRIES, cli_FailedRetransCount) < 0 ||
+            nla_put_u32(msg, RDK_VENDOR_ATTR_STA_INFO_ASSOC_NUM, stats[i].cli_Associations) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES, cli_RetryCount) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS, stats[i].cli_RxErrors) < 0 ) {
+
+            nla_nest_cancel(msg, nlattr_sta_info);
+            nlmsg_free(msg);
+            return -1;
+        }
+        nla_nest_end(msg, nlattr_sta_info);
+        nla_nest_end(msg, nlattr_vendor);
+
+        if (nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL) != 0) {
+            wifi_hal_error_print("%s:%d: Failed to send NL command for vap index %d\n", __func__, __LINE__, vap_index);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int wifi_hal_emu_set_assoc_clients_stats(unsigned int vap_index, bool emu_state, wifi_associated_dev3_t *stats, unsigned int count, unsigned int phy_index, unsigned int interface_index)
 {
     struct nl_msg *msg;
+    struct nlattr *nlattr_vendor = NULL;
+    wifi_interface_info_t *interface;
+
+    wifi_hal_dbg_print("%s:%d: value of vap index %d emu_enable %d and count is %d\n", __func__, __LINE__, vap_index, emu_state, count);
+    interface = malloc(sizeof(wifi_interface_info_t));
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to allocate memory for interface\n", __func__, __LINE__);
+        return -1;
+    }
+    memset(interface, 0, sizeof(wifi_interface_info_t));
+    interface->index = interface_index;
+    interface->phy_index = phy_index;
+    wifi_hal_dbg_print("%s:%d: value of index %d and phy_index is %d \n", __func__, __LINE__, interface->index, interface->phy_index);
+    // Create the vendor-specific command message
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST, RDK_VENDOR_NL80211_SUBCMD_SET_STATION_LIST_EMU);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to create NL command\n", __func__, __LINE__);
+        free(interface);
+        return -1;
+    }
+
+    /*
+     * message format
+     *
+     *  NL80211_ATTR_VENDOR_DATA
+     *  RDK_VENDOR_ATTR_EMU_ENABLE
+     *  RDK_VENDOR_ATTR_VAP_INDEX
+     *  RDK_VENDOR_ATTR_STA_NUM
+     * */
+
+    nlattr_vendor = nla_nest_start(msg, NL80211_ATTR_VENDOR_DATA);
+    if (nla_put_u32(msg, RDK_VENDOR_ATTR_EMU_ENABLE, emu_state) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set emu enable\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        free(interface);
+        return -1;
+    }
+
+    if (nla_put_u32(msg, RDK_VENDOR_ATTR_VAP_INDEX, vap_index) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set vap index\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        free(interface);
+        return -1;
+    }
+
+    if (emu_state) {
+        if (nla_put_u32(msg, RDK_VENDOR_ATTR_STA_NUM, count) < 0) {
+            wifi_hal_error_print("%s:%d: Failed to RDK_VENDOR_ATTR_STA_NUM \n", __func__, __LINE__);
+            nlmsg_free(msg);
+            free(interface);
+            return -1;
+        }
+    }
+    nla_nest_end(msg, nlattr_vendor);
+
+    if (nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL) != 0) {
+        wifi_hal_error_print("%s:%d: Failed to send NL command for vap index %d\n", __func__, __LINE__, vap_index);
+        free(interface);
+        return -1;
+    }
+
+    if (emu_state) {
+        if (wifi_hal_emu_set_assoc_clients_stats_data(vap_index, emu_state, stats, count, interface) != 0) {
+            wifi_hal_error_print("%s:%d: Failed to send assoc client data for vap index %d\n", __func__, __LINE__, vap_index);
+            free(interface);
+            return -1;
+        }
+    }
+    free(interface);
+
+    return 0;
+}
+
+int wifi_hal_emu_set_radio_temp(unsigned int radio_index, bool emu_state, int temperature,
+    unsigned int phy_index, unsigned int interface_index)
+{
+    struct nl_msg *msg;
+    struct nlattr *nlattr_vendor = NULL;
+    wifi_interface_info_t *interface;
+
+    wifi_hal_dbg_print("%s:%d: value of radio index %d emu_enable %d\n", __func__, __LINE__, radio_index, emu_state);
+    interface = malloc(sizeof(wifi_interface_info_t));
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to allocate memory for interface\n", __func__, __LINE__);
+        return -1;
+    }
+    memset(interface, 0, sizeof(wifi_interface_info_t));
+    interface->index = interface_index;
+    interface->phy_index = phy_index;
+    wifi_hal_dbg_print("%s:%d: value of index %d and phy_index is %d\n", __func__, __LINE__, interface->index, interface->phy_index);
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST, RDK_VENDOR_NL80211_SUBCMD_SET_WIPHY_TEMP);
+    // Create the vendor-specific command message
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to create NL command\n", __func__, __LINE__);
+        free(interface);
+        return -1;
+    }
+
+    nlattr_vendor = nla_nest_start(msg, NL80211_ATTR_VENDOR_DATA);
+    if (nla_put_u32(msg, RDK_VENDOR_ATTR_EMU_ENABLE, emu_state) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set emu enable\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        free(interface);
+        return -1;
+    }
+
+    if (nla_put_u32(msg, RDK_VENDOR_ATTR_RADIO_INDEX, radio_index) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set radio index\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        free(interface);
+        return -1;
+    }
+
+    if (nla_put_s32(msg, RDK_VENDOR_ATTR_WIPHY_TEMP, temperature) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set wiphy temp\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        free(interface);
+        return -1;
+    }
+    nla_nest_end(msg, nlattr_vendor);
+
+    if (nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL) != 0) {
+        wifi_hal_error_print("%s:%d: Failed to send NL command for radio index %d\n", __func__, __LINE__, radio_index);
+        free(interface);
+        return -1;
+    }
+    free(interface);
+    return 0;
+}
+
+int wifi_hal_emu_set_radio_channel_stats(unsigned int radio_index, bool emu_state, wifi_channelStats_t *chan_stat, unsigned int count, unsigned int phy_index, unsigned int interface_index)
+{
+    struct nl_msg *msg;
+    struct nlattr *nlattr_vendor = NULL, *nlattr_survey = NULL, *nlattr_channel = NULL;
+    wifi_interface_info_t *interface;
+
+    wifi_hal_dbg_print("%s:%d: value of radio index %d emu_enable %d and count is %d\n", __func__, __LINE__, radio_index, emu_state, count);
+    interface = malloc(sizeof(wifi_interface_info_t));
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to allocate memory for interface\n", __func__, __LINE__);
+        return -1;
+    }
+    memset(interface, 0, sizeof(wifi_interface_info_t));
+    interface->index = interface_index;
+    interface->phy_index = phy_index;
+    wifi_hal_dbg_print("%s:%d: value of index %d and phy_index is %d \n", __func__, __LINE__, interface->index, interface->phy_index);
+    // Create the vendor-specific command message
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST, RDK_VENDOR_NL80211_SUBCMD_SET_SURVEY_EMU);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to create NL command\n", __func__, __LINE__);
+        if (interface != NULL) {
+            free(interface);
+            interface = NULL;
+        }
+        return -1;
+    }
+
+
+    /*
+     * message format
+     *
+     * NL80211_ATTR_VENDOR_DATA
+     *  RDK_VENDOR_ATTR_EMU_ENABLE
+     *  RDK_VENDOR_ATTR_RADIO_INDEX
+     *      RDK_VENDOR_ATTR_SURVEY_INFO
+     *          Channel 0 //nlattr_channel
+     *          Channel 1 //nlattr_channel
+     *
+     *
+     * */
+
+    nlattr_vendor = nla_nest_start(msg, NL80211_ATTR_VENDOR_DATA);
+    if (nla_put_u32(msg, RDK_VENDOR_ATTR_EMU_ENABLE, emu_state) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set emu enable\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        if (interface != NULL) {
+            free(interface);
+            interface = NULL;
+        }
+        return -1;
+    }
+
+    if (nla_put_u32(msg, RDK_VENDOR_ATTR_RADIO_INDEX, radio_index) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set radio index\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        if (interface != NULL) {
+            free(interface);
+            interface = NULL;
+        }
+        return -1;
+    }
+
+    if (emu_state) {
+        if (nla_put_u32(msg, RDK_VENDOR_ATTR_STA_NUM, count) < 0) {
+            wifi_hal_error_print("%s:%d: Failed to RDK_VENDOR_ATTR_STA_NUM \n", __func__, __LINE__);
+            nlmsg_free(msg);
+            if (interface != NULL) {
+                interface = NULL;
+                free(interface);
+            }
+            return -1;
+        }
+
+        nlattr_survey = nla_nest_start(msg, RDK_VENDOR_ATTR_SURVEY_INFO);
+        if (!nlattr_survey) {
+            nlmsg_free(msg);
+            if (interface != NULL) {
+                free(interface);
+                interface = NULL;
+            }
+            return -1;
+        }
+
+        for (size_t i = 0; i < count; ++i) {
+            nlattr_channel = nla_nest_start(msg, i);
+            if (!nlattr_channel) {
+                nlmsg_free(msg);
+                if (interface != NULL) {
+                    free(interface);
+                    interface = NULL;
+                }
+                return -1;
+            }
+
+            wifi_hal_dbg_print("%s:%d: Channel %u: Noise %d, Radar Noise %d, Max RSSI %d, Non-80211 Noise %d, Utilization %u, Utilization Total %llu, Utilization Busy %llu, Utilization Busy TX %llu, Utilization Busy RX %llu, Utilization Busy Self %llu, Utilization Busy Ext %llu\n",
+                __func__, __LINE__, chan_stat[i].ch_number, chan_stat[i].ch_noise, chan_stat[i].ch_radar_noise, chan_stat[i].ch_max_80211_rssi,
+                chan_stat[i].ch_non_80211_noise, chan_stat[i].ch_utilization, chan_stat[i].ch_utilization_total, chan_stat[i].ch_utilization_busy,
+                chan_stat[i].ch_utilization_busy_tx, chan_stat[i].ch_utilization_busy_rx,
+                chan_stat[i].ch_utilization_busy_self, chan_stat[i].ch_utilization_busy_ext);
+
+            /* RDK_VENDOR_ATTR_SURVEY_INFO_FREQUENCY is reused to send channel number instead of channel spec */
+            if (nla_put_u32(msg, RDK_VENDOR_ATTR_SURVEY_INFO_FREQUENCY, chan_stat[i].ch_number) < 0 ||
+                nla_put_s32(msg, RDK_VENDOR_ATTR_SURVEY_INFO_NOISE, chan_stat[i].ch_noise) < 0 ||
+                nla_put_s32(msg, RDK_VENDOR_ATTR_SURVEY_INFO_RADAR_NOISE, chan_stat[i].ch_radar_noise) < 0 ||
+                nla_put_s32(msg, RDK_VENDOR_ATTR_SURVEY_INFO_MAX_RSSI, chan_stat[i].ch_max_80211_rssi) < 0 ||
+                nla_put_s32(msg, RDK_VENDOR_ATTR_SURVEY_INFO_NON_80211_NOISE, chan_stat[i].ch_non_80211_noise) < 0 ||
+                nla_put_u8(msg, RDK_VENDOR_ATTR_SURVEY_INFO_CHAN_UTIL, chan_stat[i].ch_utilization) < 0 ||
+                nla_put_u64(msg, RDK_VENDOR_ATTR_SURVEY_INFO_TIME_ACTIVE, chan_stat[i].ch_utilization_total) < 0 ||
+                nla_put_u64(msg, RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY, chan_stat[i].ch_utilization_busy) < 0 ||
+                nla_put_u64(msg, RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_TX, chan_stat[i].ch_utilization_busy_tx) < 0 ||
+                nla_put_u64(msg, RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_RX, chan_stat[i].ch_utilization_busy_rx) < 0 ||
+                nla_put_u64(msg, RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_RX_SELF, chan_stat[i].ch_utilization_busy_self) < 0 ||
+                nla_put_u64(msg, RDK_VENDOR_ATTR_SURVEY_INFO_TIME_EXT_BUSY, chan_stat[i].ch_utilization_busy_ext) < 0) {
+
+                nla_nest_cancel(msg, nlattr_channel);
+                nlmsg_free(msg);
+                if (interface != NULL) {
+                    interface = NULL;
+                    free(interface);
+                }
+                return -1;
+            }
+
+            nla_nest_end(msg, nlattr_channel);
+        }
+
+        nla_nest_end(msg, nlattr_survey);
+    }
+    nla_nest_end(msg, nlattr_vendor);
+
+    if (nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL) != 0) {
+        wifi_hal_error_print("%s:%d: Failed to send NL command for radio index %d\n", __func__, __LINE__, radio_index);
+        if (interface != NULL) {
+            interface = NULL;
+            free(interface);
+        }
+        return -1;
+    }
+    if (interface != NULL) {
+        interface = NULL;
+        free(interface);
+    }
+    return 0;
+}
+#endif
+
+#define MAX_PWD_LEN 64
+#define MAX_SAE_GROUP 5
+int nl80211_connect_sta(wifi_interface_info_t *interface)
+{
     int ret;
-    u8 *pos, rsn_ie[128];
-    struct wpa_auth_config wpa_conf = {0};
-    struct wpa_ie_data data;
     wifi_vap_info_t *vap;
     wifi_bss_info_t *backhaul;
     wifi_vap_security_t *security;
     mac_addr_str_t bssid_str;
     //unsigned int rsn_ie_len;
+#ifndef CONFIG_WIFI_EMULATOR
     u32 ver = 0;
+    u8 *pos, rsn_ie[128];
+    struct wpa_auth_config wpa_conf = {0};
+    struct wpa_ie_data data;
+    struct nl_msg *msg;
     int sel, key_mgmt = 0;
+#endif
 
     vap = &interface->vap_info;
     backhaul = &interface->u.sta.backhaul;
     security = &vap->u.sta_info.security;
 
-    if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_CONNECT)) == NULL) {
-        return -1;
-    }
-
+#ifdef CONFIG_WIFI_EMULATOR
+    wifi_radio_info_t *radio;
     wifi_hal_dbg_print("%s:%d:bssid:%s frequency:%d ssid:%s\n", __func__, __LINE__,
-                       to_mac_str(backhaul->bssid, bssid_str), backhaul->freq, backhaul->ssid);
-
-    nla_put(msg, NL80211_ATTR_SSID, strlen(backhaul->ssid), backhaul->ssid);
-    nla_put(msg, NL80211_ATTR_MAC, sizeof(backhaul->bssid), backhaul->bssid);
-    nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ, backhaul->freq);
-
-    pos = rsn_ie;
-
-
-    if (backhaul->ie_len && (wpa_parse_wpa_ie_rsn(backhaul->ie, backhaul->ie_len, &data) == 0)) {
-	wpa_conf.wpa_group = data.group_cipher;
-	wpa_conf.rsn_pairwise = WPA_CIPHER_CCMP;
-        if (data.key_mgmt & WPA_KEY_MGMT_NONE) {
-            wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_NONE; 
+        to_mac_str(backhaul->bssid, bssid_str), backhaul->freq, backhaul->ssid);
+    // If the security mode is wpa3-personal it's handled by sme.c
+    if ((security->mode == wifi_security_mode_wpa3_personal) ||
+        (security->mode == wifi_security_mode_wpa3_enterprise) ||
+        (security->mode == wifi_security_mode_wpa3_transition)) {
+        if ((interface->wpa_s.current_ssid == NULL) || (interface->wpa_s.p2pdev == NULL) ||
+            (interface->wpa_s.conf == NULL)) {
+            wifi_hal_error_print("%s:%d NULL Pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        interface->wpa_s.current_bss = (struct wpa_bss *)malloc(
+            sizeof(struct wpa_bss) + interface->ie_len);
+        if (interface->wpa_s.current_bss == NULL) {
+            wifi_hal_error_print("%s:%d NULL Pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        // Fill in current bss struct where we are going to connect.
+        memset(interface->wpa_s.current_bss, 0, sizeof(struct wpa_bss) + interface->ie_len);
+        strcpy(interface->wpa_s.current_bss->ssid, backhaul->ssid);
+        interface->wpa_s.current_bss->ssid_len = strlen(backhaul->ssid);
+        memcpy(interface->wpa_s.current_bss->bssid, backhaul->bssid, ETH_ALEN);
+        memcpy(interface->wpa_s.current_ssid->bssid, backhaul->bssid, ETH_ALEN);
+        if (security->encr == wifi_encryption_aes) {
+            interface->wpa_s.current_ssid->pairwise_cipher = WPA_CIPHER_CCMP;
+            interface->wpa_s.current_ssid->group_cipher = WPA_CIPHER_CCMP;
+        } else if (security->encr == wifi_encryption_tkip) {
+            interface->wpa_s.current_ssid->pairwise_cipher = WPA_CIPHER_TKIP;
+            interface->wpa_s.current_ssid->group_cipher = WPA_CIPHER_TKIP;
+        } else if (security->encr == wifi_encryption_aes_tkip) {
+            interface->wpa_s.current_ssid->pairwise_cipher = WPA_CIPHER_TKIP;
+            interface->wpa_s.current_ssid->group_cipher = WPA_CIPHER_CCMP;
         } else {
-            sel = (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256) & data.key_mgmt;
-            key_mgmt = pick_akm_suite(sel); 
-
-            if (key_mgmt == -1) {
-                wifi_hal_error_print("Unsupported AKM suite: 0x%x\n", data.key_mgmt);
-                return -1;
-            }
-
-            wpa_conf.wpa_key_mgmt = key_mgmt;
+            wifi_hal_info_print("%s:%d:Invalid encryption mode:%d in wifi_hal_connect\n", __func__,
+                __LINE__, security->encr);
+            return -1;
         }
 
-        wifi_hal_dbg_print("update_wpa_sm_params%x %x %x\n", data.group_cipher, data.pairwise_cipher,
-            key_mgmt);
+        update_wpa_sm_params(interface);
+        interface->wpa_s.current_ssid->proto = WPA_PROTO_RSN;
+        interface->wpa_s.current_ssid->group_mgmt_cipher = WPA_CIPHER_AES_128_CMAC;
+        interface->wpa_s.current_ssid->key_mgmt = WPA_KEY_MGMT_SAE;
+        interface->wpa_s.current_ssid->ssid = malloc(strlen(backhaul->ssid) + 1);
+        if (interface->wpa_s.current_ssid->ssid == NULL) {
+            wifi_hal_error_print("%s:%d: NULL pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        memset(interface->wpa_s.current_ssid->ssid, 0, (strlen(backhaul->ssid) + 1));
+        strcpy(interface->wpa_s.current_ssid->ssid, backhaul->ssid);
+        interface->wpa_s.current_ssid->ssid_len = strlen(backhaul->ssid);
+        interface->wpa_s.current_ssid->ieee80211w = MGMT_FRAME_PROTECTION_REQUIRED;
+        interface->wpa_s.current_bss->freq = backhaul->freq;
+        interface->wpa_s.current_bss->ie_len = interface->ie_len;
+        interface->wpa_s.current_bss->beacon_ie_len = interface->beacon_ie_len;
+        interface->wpa_s.drv_priv = interface;
+        radio = get_radio_by_phy_index(interface->phy_index);
+        interface->wpa_s.hw.modes = radio->hw_modes;
+        interface->wpa_s.hw.num_modes = NUM_NL80211_BANDS;
+        memcpy(interface->wpa_s.own_addr, vap->u.sta_info.mac, ETH_ALEN);
+        struct wpa_bss *curr_bss = (struct wpa_bss *)malloc(
+            sizeof(struct wpa_bss) + interface->ie_len);
+        if (curr_bss == NULL) {
+            wifi_hal_error_print("%s:%d: NULL pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        memset(curr_bss, 0, sizeof(struct wpa_bss) + interface->ie_len);
+        strcpy(curr_bss->ssid, backhaul->ssid);
+        curr_bss->ssid_len = strlen(backhaul->ssid);
+        memcpy(curr_bss->bssid, backhaul->bssid, ETH_ALEN);
+        curr_bss->freq = backhaul->freq;
+        curr_bss->ie_len = interface->ie_len;
+        curr_bss->beacon_ie_len = interface->beacon_ie_len;
+        if (interface->ie != NULL) {
+            memcpy(curr_bss + 1, interface->ie, interface->ie_len);
+        }
+        interface->wpa_s.current_ssid->passphrase = malloc(MAX_PWD_LEN);
+        if (interface->wpa_s.current_ssid->passphrase == NULL) {
+            wifi_hal_error_print("%s:%d: NULL pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        memset(interface->wpa_s.current_ssid->passphrase, 0, MAX_PWD_LEN);
+        interface->wpa_s.current_ssid->sae_password = malloc(MAX_PWD_LEN);
+        if (interface->wpa_s.current_ssid->sae_password == NULL) {
+            wifi_hal_error_print("%s:%d: NULL pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        memset(interface->wpa_s.current_ssid->sae_password, 0, MAX_PWD_LEN);
+        strncpy(interface->wpa_s.current_ssid->passphrase, security->u.key.key,
+            strlen(security->u.key.key) + 1);
+        strncpy(interface->wpa_s.current_ssid->sae_password, security->u.key.key,
+            strlen(security->u.key.key) + 1);
+        interface->wpa_s.driver = &g_wpa_supplicant_driver_nl80211_ops;
+        memcpy(interface->wpa_s.conf->ssid, interface->wpa_s.current_ssid, sizeof(struct wpa_ssid));
+        interface->wpa_s.conf->sae_groups = (int *)malloc(MAX_SAE_GROUP);
+        if (interface->wpa_s.conf->sae_groups == NULL) {
+            wifi_hal_error_print("%s:%d: NULL pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        memset(interface->wpa_s.conf->sae_groups, 0, MAX_SAE_GROUP);
+        memcpy(interface->wpa_s.bssid, backhaul->bssid, ETH_ALEN);
+        dl_list_add(&interface->wpa_s.bss, &interface->wpa_s.current_bss->list);
+        sme_send_authentication(&interface->wpa_s, curr_bss, interface->wpa_s.current_ssid, 1);
+        return 0;
     } else {
-        if (security->mode == wifi_security_mode_none) {
-            wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_NONE;
-            wpa_conf.wpa_group = WPA_CIPHER_NONE;
-            wpa_conf.rsn_pairwise = WPA_CIPHER_NONE;
+        if ((interface->wpa_s.current_ssid == NULL) || (interface->wpa_s.p2pdev == NULL) ||
+            (interface->wpa_s.conf == NULL)) {
+            wifi_hal_error_print("%s:%d NULL Pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        interface->wpa_s.current_bss = (struct wpa_bss *)malloc(
+            sizeof(struct wpa_bss) + interface->ie_len);
+        if (interface->wpa_s.current_bss == NULL) {
+            wifi_hal_error_print("%s:%d NULL Pointer\n", __func__, __LINE__);
+            return -1;
+        }
+        // Fill in current bss struct where we are going to connect.
+        memset(interface->wpa_s.current_bss, 0, sizeof(struct wpa_bss) + interface->ie_len);
+        interface->wpa_s.current_bss->ssid_len = strlen(backhaul->ssid);
+        strncpy(interface->wpa_s.current_bss->ssid, backhaul->ssid,
+            sizeof(interface->wpa_s.current_bss->ssid) - 1);
+        memcpy(interface->wpa_s.current_bss->bssid, backhaul->bssid, ETH_ALEN);
+        memcpy(interface->wpa_s.current_ssid->bssid, backhaul->bssid, ETH_ALEN);
+        if (security->encr == wifi_encryption_aes) {
+            interface->wpa_s.current_ssid->pairwise_cipher = WPA_CIPHER_CCMP;
+            interface->wpa_s.current_ssid->group_cipher = WPA_CIPHER_CCMP;
+        } else if (security->encr == wifi_encryption_tkip) {
+            interface->wpa_s.current_ssid->pairwise_cipher = WPA_CIPHER_TKIP;
+            interface->wpa_s.current_ssid->group_cipher = WPA_CIPHER_TKIP;
+        } else if (security->encr == wifi_encryption_aes_tkip) {
+            interface->wpa_s.current_ssid->pairwise_cipher = WPA_CIPHER_TKIP;
+            interface->wpa_s.current_ssid->group_cipher = WPA_CIPHER_CCMP;
         } else {
-            if (security->encr == wifi_encryption_aes) {
-                wpa_conf.wpa_group = WPA_CIPHER_CCMP;
-                wpa_conf.rsn_pairwise = WPA_CIPHER_CCMP;
-            } else if (security->encr == wifi_encryption_tkip) {
-                wpa_conf.wpa_group = WPA_CIPHER_TKIP;
-                wpa_conf.rsn_pairwise = WPA_CIPHER_TKIP;
-            } else if (security->encr == wifi_encryption_aes_tkip) {
-                wpa_conf.wpa_group = WPA_CIPHER_TKIP;
-                wpa_conf.rsn_pairwise = WPA_CIPHER_CCMP;
-            } else {
-                wifi_hal_info_print("%s:%d:Invalid encryption mode:%d in wifi_hal_connect\n", __func__, __LINE__, security->encr);
-            }
-
-            switch (security->mode) {
-                case wifi_security_mode_wpa_personal:
-                case wifi_security_mode_wpa2_personal:
-                case wifi_security_mode_wpa_wpa2_personal:
-                    wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_PSK;
-                    break;
-
-                case wifi_security_mode_wpa_enterprise:
-                case wifi_security_mode_wpa2_enterprise:
-                case wifi_security_mode_wpa_wpa2_enterprise:
-                    wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_IEEE8021X;
-                    break;
-                case wifi_security_mode_wpa3_personal:
-                case wifi_security_mode_wpa3_enterprise:
-                    wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_SAE;
-                    break;
-                case wifi_security_mode_wpa3_transition:
-                    wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_SAE;
-                    break;
-                default:
-                    wifi_hal_info_print("%s:%d:Invalid security mode: %d in wifi_hal_connect\r\n", __func__, __LINE__, security->mode);
-                    wpa_conf.wpa_key_mgmt = -1;
-                    break;
-            }
-        }
-    }
-
-    wpa_conf.ieee80211w = 0;
-
-    if (security->mode != wifi_security_mode_none) {
-        if ((ret = wpa_write_rsn_ie(&wpa_conf, pos, rsn_ie + sizeof(rsn_ie) - pos, NULL)) < 0) {
-            wifi_hal_error_print("%s:%d Failed to build RSN %d\r\n", __func__, __LINE__, ret);
-            return ret;
-        }
-        else {
-            pos += ret;
-            nla_put(msg, NL80211_ATTR_IE, pos - rsn_ie, rsn_ie);
+            wifi_hal_info_print("%s:%d:Invalid encryption mode:%d in wifi_hal_connect\n", __func__,
+                __LINE__, security->encr);
+            free(interface->wpa_s.current_bss);
+            interface->wpa_s.current_bss = NULL;
+            return -1;
         }
 
-        if (security->mode == wifi_security_mode_wpa2_enterprise || security->mode == wifi_security_mode_wpa2_personal)
-            ver |= NL80211_WPA_VERSION_2;
-        else
-            ver |= NL80211_WPA_VERSION_1;
-        nla_put_u32(msg, NL80211_ATTR_WPA_VERSIONS, ver);
+        update_wpa_sm_params(interface);
+        interface->wpa_s.current_ssid->proto = WPA_PROTO_RSN;
+        interface->wpa_s.current_ssid->key_mgmt = WPA_KEY_MGMT_PSK;
+        interface->wpa_s.current_ssid->ssid = malloc(strlen(backhaul->ssid) + 1);
+        if (interface->wpa_s.current_ssid->ssid == NULL) {
+            wifi_hal_error_print("%s:%d: NULL pointer\n", __func__, __LINE__);
+            free(interface->wpa_s.current_bss);
+            interface->wpa_s.current_bss = NULL;
+            return -1;
+        }
 
-        nla_put_u32(msg, NL80211_ATTR_CIPHER_SUITES_PAIRWISE, RSN_CIPHER_SUITE_CCMP);
-        nla_put_u32(msg, NL80211_ATTR_CIPHER_SUITE_GROUP, RSN_CIPHER_SUITE_CCMP);
+        interface->wpa_s.current_ssid->ssid_len = 0;
 
-        if (security->mode == wifi_security_mode_wpa2_enterprise)
-            nla_put_u32(msg, NL80211_ATTR_AKM_SUITES, RSN_AUTH_KEY_MGMT_UNSPEC_802_1X);
-        else if (security->mode == wifi_security_mode_wpa2_personal)
-            nla_put_u32(msg, NL80211_ATTR_AKM_SUITES, RSN_AUTH_KEY_MGMT_PSK_OVER_802_1X);
-
-        nla_put_u32(msg, NL80211_ATTR_AUTH_TYPE, NL80211_AUTHTYPE_OPEN_SYSTEM);
-        nla_put_flag(msg, NL80211_ATTR_PRIVACY);
-    } else {
-        nla_put_u32(msg, NL80211_ATTR_AUTH_TYPE, NL80211_AUTHTYPE_OPEN_SYSTEM);
-        wifi_hal_dbg_print("security mode open:%d encr:%d\n", security->mode, security->encr);
-    }
-
-    ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
-    if (ret == 0) {
+        interface->wpa_s.current_ssid->ieee80211w = 0;
+        interface->wpa_s.current_bss->freq = backhaul->freq;
+        interface->wpa_s.current_bss->ie_len = interface->ie_len;
+        interface->wpa_s.current_bss->beacon_ie_len = interface->beacon_ie_len;
+        interface->wpa_s.drv_priv = interface;
+        radio = get_radio_by_phy_index(interface->phy_index);
+        interface->wpa_s.hw.modes = radio->hw_modes;
+        interface->wpa_s.hw.num_modes = NUM_NL80211_BANDS;
+        memcpy(interface->wpa_s.own_addr, vap->u.sta_info.mac, ETH_ALEN);
+        struct wpa_bss *curr_bss = (struct wpa_bss *)malloc(
+            sizeof(struct wpa_bss) + interface->ie_len);
+        if (curr_bss == NULL) {
+            wifi_hal_error_print("%s:%d: NULL pointer\n", __func__, __LINE__);
+            free(interface->wpa_s.current_ssid->ssid);
+            free(interface->wpa_s.current_bss);
+            interface->wpa_s.current_ssid->ssid = NULL;
+            interface->wpa_s.current_bss = NULL;
+            return -1;
+        }
+        memset(curr_bss, 0, sizeof(struct wpa_bss) + interface->ie_len);
+        curr_bss->ssid_len = strlen(backhaul->ssid);
+        strncpy(curr_bss->ssid, backhaul->ssid, sizeof(curr_bss->ssid) - 1);
+        memcpy(curr_bss->bssid, backhaul->bssid, ETH_ALEN);
+        curr_bss->freq = backhaul->freq;
+        curr_bss->ie_len = interface->ie_len;
+        curr_bss->beacon_ie_len = interface->beacon_ie_len;
+        if (interface->ie != NULL) {
+            memcpy(curr_bss + 1, interface->ie, interface->ie_len);
+        }
+        interface->wpa_s.current_ssid->bssid_set = 1;
+        interface->wpa_s.current_ssid->passphrase = malloc(MAX_PWD_LEN);
+        if (interface->wpa_s.current_ssid->passphrase == NULL) {
+            wifi_hal_error_print("%s:%d: NULL pointer\n", __func__, __LINE__);
+            free(interface->wpa_s.current_ssid->ssid);
+            free(interface->wpa_s.current_bss);
+            interface->wpa_s.current_ssid->ssid = NULL;
+            interface->wpa_s.current_bss = NULL;
+            free(curr_bss);
+            return -1;
+        }
+        strncpy(interface->wpa_s.current_ssid->passphrase, security->u.key.key, MAX_PWD_LEN - 1);
+        interface->wpa_s.driver = &g_wpa_supplicant_driver_nl80211_ops;
+        memcpy(interface->wpa_s.conf->ssid, interface->wpa_s.current_ssid, sizeof(struct wpa_ssid));
+        memcpy(interface->wpa_s.bssid, backhaul->bssid, ETH_ALEN);
+        dl_list_add(&interface->wpa_s.bss, &interface->wpa_s.current_bss->list);
+        sme_send_authentication(&interface->wpa_s, curr_bss, interface->wpa_s.current_ssid, 1);
         return 0;
     }
+#else
+    {
+        if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_CONNECT)) == NULL) {
+            return -1;
+        }
 
+
+        wifi_hal_dbg_print("%s:%d:bssid:%s frequency:%d ssid:%s\n", __func__, __LINE__,
+                to_mac_str(backhaul->bssid, bssid_str), backhaul->freq, backhaul->ssid);
+
+        nla_put(msg, NL80211_ATTR_SSID, strlen(backhaul->ssid), backhaul->ssid);
+        nla_put(msg, NL80211_ATTR_MAC, sizeof(backhaul->bssid), backhaul->bssid);
+        nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ, backhaul->freq);
+
+        pos = rsn_ie;
+
+
+        if (backhaul->ie_len && (wpa_parse_wpa_ie_rsn(backhaul->ie, backhaul->ie_len, &data) == 0)) {
+            wpa_conf.wpa_group = data.group_cipher;
+            wpa_conf.rsn_pairwise = WPA_CIPHER_CCMP;
+            if (data.key_mgmt & WPA_KEY_MGMT_NONE) {
+                wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_NONE; 
+            } else {
+                sel = (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256) & data.key_mgmt;
+                key_mgmt = pick_akm_suite(sel); 
+
+                if (key_mgmt == -1) {
+                    wifi_hal_error_print("Unsupported AKM suite: 0x%x\n", data.key_mgmt);
+                    return -1;
+                }
+
+                wpa_conf.wpa_key_mgmt = key_mgmt;
+            }
+
+            wifi_hal_dbg_print("update_wpa_sm_params%x %x %x\n", data.group_cipher, data.pairwise_cipher,
+                    key_mgmt);
+        } else {
+            if (security->mode == wifi_security_mode_none) {
+                wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_NONE;
+                wpa_conf.wpa_group = WPA_CIPHER_NONE;
+                wpa_conf.rsn_pairwise = WPA_CIPHER_NONE;
+            } else {
+                if (security->encr == wifi_encryption_aes) {
+                    wpa_conf.wpa_group = WPA_CIPHER_CCMP;
+                    wpa_conf.rsn_pairwise = WPA_CIPHER_CCMP;
+                } else if (security->encr == wifi_encryption_tkip) {
+                    wpa_conf.wpa_group = WPA_CIPHER_TKIP;
+                    wpa_conf.rsn_pairwise = WPA_CIPHER_TKIP;
+                } else if (security->encr == wifi_encryption_aes_tkip) {
+                    wpa_conf.wpa_group = WPA_CIPHER_TKIP;
+                    wpa_conf.rsn_pairwise = WPA_CIPHER_CCMP;
+                } else {
+                    wifi_hal_info_print("%s:%d:Invalid encryption mode:%d in wifi_hal_connect\n", __func__, __LINE__, security->encr);
+                }
+
+                switch (security->mode) {
+                    case wifi_security_mode_wpa_personal:
+                    case wifi_security_mode_wpa2_personal:
+                    case wifi_security_mode_wpa_wpa2_personal:
+                        wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_PSK;
+                        break;
+
+                    case wifi_security_mode_wpa_enterprise:
+                    case wifi_security_mode_wpa2_enterprise:
+                    case wifi_security_mode_wpa_wpa2_enterprise:
+                        wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_IEEE8021X;
+                        break;
+                    case wifi_security_mode_wpa3_personal:
+                    case wifi_security_mode_wpa3_enterprise:
+                        wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_SAE;
+                        break;
+                    case wifi_security_mode_wpa3_transition:
+                        wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_SAE;
+                        break;
+                    default:
+                        wifi_hal_info_print("%s:%d:Invalid security mode: %d in wifi_hal_connect\r\n", __func__, __LINE__, security->mode);
+                        wpa_conf.wpa_key_mgmt = -1;
+                        break;
+                }
+            }
+        }
+
+        wpa_conf.ieee80211w = 0;
+
+        if (security->mode != wifi_security_mode_none) {
+            if ((ret = wpa_write_rsn_ie(&wpa_conf, pos, rsn_ie + sizeof(rsn_ie) - pos, NULL)) < 0) {
+                wifi_hal_error_print("%s:%d Failed to build RSN %d\r\n", __func__, __LINE__, ret);
+                return ret;
+            }
+            else {
+                pos += ret;
+                nla_put(msg, NL80211_ATTR_IE, pos - rsn_ie, rsn_ie);
+            }
+
+            if (security->mode == wifi_security_mode_wpa2_enterprise || security->mode == wifi_security_mode_wpa2_personal)
+                ver |= NL80211_WPA_VERSION_2;
+            else
+                ver |= NL80211_WPA_VERSION_1;
+            nla_put_u32(msg, NL80211_ATTR_WPA_VERSIONS, ver);
+
+            nla_put_u32(msg, NL80211_ATTR_CIPHER_SUITES_PAIRWISE, RSN_CIPHER_SUITE_CCMP);
+            nla_put_u32(msg, NL80211_ATTR_CIPHER_SUITE_GROUP, RSN_CIPHER_SUITE_CCMP);
+
+            if (security->mode == wifi_security_mode_wpa2_enterprise)
+                nla_put_u32(msg, NL80211_ATTR_AKM_SUITES, RSN_AUTH_KEY_MGMT_UNSPEC_802_1X);
+            else if (security->mode == wifi_security_mode_wpa2_personal)
+                nla_put_u32(msg, NL80211_ATTR_AKM_SUITES, RSN_AUTH_KEY_MGMT_PSK_OVER_802_1X);
+
+            nla_put_u32(msg, NL80211_ATTR_AUTH_TYPE, NL80211_AUTHTYPE_OPEN_SYSTEM);
+            nla_put_flag(msg, NL80211_ATTR_PRIVACY);
+        } else {
+            nla_put_u32(msg, NL80211_ATTR_AUTH_TYPE, NL80211_AUTHTYPE_OPEN_SYSTEM);
+            wifi_hal_dbg_print("security mode open:%d encr:%d\n", security->mode, security->encr);
+        }
+
+        ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+        if (ret == 0) {
+            return 0;
+        }
+    }
+#endif /* CONFIG_WIFI_EMULATOR */
     wifi_hal_error_print("%s:%d: connect command failed: ret=%d (%s)\n", __func__, __LINE__,
-                      ret, strerror(-ret));
+                     ret, strerror(-ret));
 
     return -1;
 }
@@ -6853,13 +7958,13 @@ int nl80211_start_scan(wifi_interface_info_t *interface, uint flags,
     }
 
     //nla_put_u32(msg, NL80211_ATTR_SCHED_SCAN_INTERVAL, scan_params->period);
-
+#ifndef CONFIG_WIFI_EMULATOR
     // - NL80211_ATTR_MEASUREMENT_DURATION is specified in TUs, not in ms:
     nla_put_u16(msg, NL80211_ATTR_MEASUREMENT_DURATION, ms_to_TU(dwell_time));
     if (dwell_time > 0) {
         nla_put_flag(msg, NL80211_ATTR_MEASUREMENT_DURATION_MANDATORY);
     }
-
+#endif
     /* Handle SSID's */
     if (num_ssid && ssid_list) {
         struct nlattr *ssids = nla_nest_start(msg, NL80211_ATTR_SCAN_SSIDS);
@@ -7792,6 +8897,24 @@ static int scan_info_handler(struct nl_msg *msg, void *arg)
             wifi_hal_dbg_print("%s:%d: [SCAN] found backhaul bssid:%s rssi:%d on freq:%d for ssid:%s\n", __func__, __LINE__,
                         to_mac_str(bssid, bssid_str), scan_info_ap->rssi, scan_info_ap->freq, scan_info_ap->ssid);
             memcpy(vap->u.sta_info.bssid, bssid, sizeof(bssid_t));
+#ifdef CONFIG_WIFI_EMULATOR
+            if (bss[NL80211_BSS_INFORMATION_ELEMENTS]) {
+                interface->ie_len = nla_len(bss[NL80211_BSS_INFORMATION_ELEMENTS]);
+                interface->ie = (unsigned char *)malloc(interface->ie_len);
+                if (interface->ie != NULL) {
+                    memset(interface->ie, 0, interface->ie_len);
+                    memcpy(interface->ie, nla_data(bss[NL80211_BSS_INFORMATION_ELEMENTS]), interface->ie_len);
+                }
+            }
+            if (bss[NL80211_BSS_BEACON_IES]) {
+                interface->beacon_ie_len = nla_len(bss[NL80211_BSS_BEACON_IES]);
+                interface->beacon_ie = (unsigned char *)malloc(interface->beacon_ie_len);
+                if (interface->beacon_ie != NULL) {
+                    memset(interface->beacon_ie, 0, interface->beacon_ie_len);
+                    memcpy(interface->beacon_ie, nla_data(bss[NL80211_BSS_BEACON_IES]), interface->beacon_ie_len);
+                }
+            }
+#endif
         }
     }
 
@@ -8794,6 +9917,7 @@ send_frame_cmd:
     return res;
 }
 
+
 /* The purpose of this function is to allow user send response to auth/assoc
  * requests with specific failure directly without using wpa_supplicant_event.
 */
@@ -9276,6 +10400,8 @@ int nl80211_tx_control_port(wifi_interface_info_t *interface, const u8 *dest,
     return nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
 }
 
+
+
 #if HOSTAPD_VERSION >= 211 //2.11
 int wifi_drv_hapd_send_eapol(
     void *priv, const u8 *addr, const u8 *data,
@@ -9295,8 +10421,12 @@ int wifi_drv_hapd_send_eapol(
     int sock_fd;
     struct sockaddr_ll sockaddr;
     const char *ifname;
+#ifdef WIFI_EMULATOR_CHANGE
+    static int fd_c = -1;
+#endif
     interface = (wifi_interface_info_t *)priv;
     vap = &interface->vap_info;
+
 
     wifi_hal_info_print("%s:%d: Sending eapol to sta:%s on interface:%s\n", __func__, __LINE__,
         to_mac_str(addr, mac_str), interface->name);
@@ -9315,6 +10445,55 @@ int wifi_drv_hapd_send_eapol(
     memcpy(eth_hdr->dest, addr, sizeof(mac_address_t));
     eth_hdr->ethertype = host_to_be16(ETH_P_EAPOL);
     memcpy(buff + sizeof(struct ieee8023_hdr), data, data_len);
+
+#ifdef WIFI_EMULATOR_CHANGE
+    if ((access(ONEWIFI_TESTSUITE_TMPFILE, R_OK)) == 0) {
+        if (fd_c < 0) {
+            fd_c = open("/dev/rdkfmac_dev", O_RDWR);
+            if (fd_c < 0) {
+                wifi_hal_info_print("%s:%d: failed to open to char dev\n", __func__, __LINE__);
+            }
+        }
+        if (fd_c > 0) {
+            unsigned char c_buff[2048];
+            unsigned char *t_buff = c_buff;
+            unsigned int type = wlan_emu_msg_type_frm80211, ops_type = 0;
+            memset(t_buff, 0, 2048);
+            memcpy(t_buff, &type, sizeof(unsigned int));
+            t_buff += sizeof(unsigned int);
+
+            memcpy(t_buff, &ops_type, sizeof(unsigned int));
+            t_buff += sizeof(unsigned int);
+
+            unsigned int len = data_len + sizeof(eapol_qos_info) + sizeof(llc_info);
+            memcpy(t_buff, &len, sizeof(unsigned int));
+            t_buff += sizeof(unsigned int);
+
+            memcpy(t_buff, eth_hdr->src, ETH_ALEN);
+            t_buff += ETH_ALEN;
+
+            memcpy(t_buff, eth_hdr->dest, ETH_ALEN);
+            t_buff += ETH_ALEN;
+
+            memcpy(eapol_qos_info+4, eth_hdr->dest, ETH_ALEN);
+            memcpy(eapol_qos_info+10, eth_hdr->src, ETH_ALEN);
+            memcpy(eapol_qos_info+10+ETH_ALEN, eth_hdr->src, ETH_ALEN);
+            memcpy(t_buff, eapol_qos_info, sizeof(eapol_qos_info));
+            t_buff += sizeof(eapol_qos_info);
+
+            memcpy(t_buff, llc_info, sizeof(llc_info));
+            t_buff += sizeof(llc_info);
+
+            memcpy(t_buff, data, len);
+
+            if (write(fd_c, c_buff, 2048) > 0) {
+            //    wifi_hal_dbg_print("%s:%d: write succesful bytes written : %d for EAPOL data\n", __func__, __LINE__, len);
+            }
+            close(fd_c);
+            fd_c = -1;
+        }
+    }
+#endif
 
     //my_print_hex_dump(data_len + sizeof(struct ieee8023_hdr), buff);
     if ((ret = send((vap->vap_mode == wifi_vap_mode_ap) ? interface->u.ap.br_sock_fd:interface->u.sta.sta_sock_fd,
@@ -11714,18 +12893,51 @@ int wifi_drv_set_operstate(void *priv, int state)
         }
     }
 #ifndef EAPOL_OVER_NL
-    sock_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_EAPOL));
+#ifndef CONFIG_WIFI_EMULATOR
+    if (vap->vap_mode == wifi_vap_mode_ap) {
+        sock_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
+        if (sock_fd < 0) {
+            wifi_hal_error_print("%s:%d: Failed to open raw socket on bridge: %s\n", __func__, __LINE__, vap->bridge_name);
+            return -1;
+        }
+    } else {
+        sock_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_EAPOL));
+        if (sock_fd < 0) {
+            wifi_hal_error_print("%s:%d: Failed to open raw socket on bridge: %s\n", __func__, __LINE__, vap->bridge_name);
+            return -1;
+        }
+    }
+#else
+    sock_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
     if (sock_fd < 0) {
         wifi_hal_error_print("%s:%d: Failed to open raw socket on bridge: %s\n", __func__, __LINE__, vap->bridge_name);
         return -1;
     }
+#endif
 
+#ifdef CONFIG_WIFI_EMULATOR
+    ifname = vap->bridge_name;
+#else
     ifname = (vap->vap_mode == wifi_vap_mode_ap) ? vap->bridge_name:interface->name;
-
+#endif
     memset(&sockaddr, 0, sizeof(struct sockaddr_ll));
     sockaddr.sll_family   = AF_PACKET;
-    sockaddr.sll_protocol = htons(ETH_P_EAPOL);
     sockaddr.sll_ifindex  = if_nametoindex(ifname);
+
+    if (vap->vap_mode == wifi_vap_mode_ap) {
+        sockaddr.sll_protocol = htons(ETH_P_ALL);
+        if (setsockopt(sock_fd, SOL_SOCKET, SO_ATTACH_FILTER, &bpf, sizeof(bpf)) < 0) {
+            wifi_hal_error_print("%s:%d: Error in setting sockopt err:%d\n", __func__, __LINE__, errno);
+            close(sock_fd);
+            return -1;
+        }
+    } else {
+#ifndef CONFIG_WIFI_EMULATOR
+        sockaddr.sll_protocol = htons(ETH_P_EAPOL);
+#else
+        sockaddr.sll_protocol = htons(ETH_P_ALL);
+#endif
+    }
 
     if (bind(sock_fd, (struct sockaddr *)&sockaddr, sizeof(sockaddr)) < 0) {
         wifi_hal_error_print("%s:%d: Error binding to interface, err:%d\n", __func__, __LINE__, errno);
@@ -11829,8 +13041,123 @@ int wifi_drv_get_bssid(void *priv, u8 *bssid)
 int wifi_drv_get_ssid(void *priv, u8 *ssid)
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+#ifdef CONFIG_WIFI_EMULATOR
+    if (ssid == NULL) {
+        wifi_hal_dbg_print("%s:%d: NULL Pointer\n", __func__, __LINE__);
+        return 0;
+    }
+
+    wifi_interface_info_t *interface = NULL;
+    interface = (wifi_interface_info_t *)priv;
+
+    if (interface->wpa_s.current_bss == NULL) {
+       return -1;
+    }
+    if (interface->wpa_s.current_bss->ssid != NULL) {
+        os_memcpy(ssid, interface->wpa_s.current_ssid->ssid, strlen(interface->wpa_s.current_ssid->ssid) + 1);
+    } else {
+        return 0;
+    }
+    return interface->wpa_s.current_bss->ssid_len;
+#else
+    return 0;
+#endif
+}
+
+#ifdef CONFIG_WIFI_EMULATOR
+int wifi_supplicant_drv_associate(void *priv, struct wpa_driver_associate_params *params)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    wifi_interface_info_t *interface = NULL;
+    interface = (wifi_interface_info_t *)priv;
+    struct nl_msg *msg;
+    int ret;
+
+    int ver = 0;
+    u32 cipher;
+
+    if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_ASSOCIATE)) == NULL) {
+        return -1;
+    }
+
+    nla_put(msg, NL80211_ATTR_MAC, ETH_ALEN, params->bssid);
+    nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ,
+            params->freq.freq);
+    nla_put(msg, NL80211_ATTR_SSID, params->ssid_len,
+            params->ssid);
+    if (params->wpa_proto & WPA_PROTO_WPA)
+        ver |= NL80211_WPA_VERSION_1;
+    if (params->wpa_proto & WPA_PROTO_RSN)
+        ver |= NL80211_WPA_VERSION_2;
+
+    nla_put_u32(msg, NL80211_ATTR_WPA_VERSIONS, ver);
+    cipher = wpa_cipher_to_cipher_suite(params->pairwise_suite);
+    nla_put_u32(msg, NL80211_ATTR_CIPHER_SUITES_PAIRWISE,
+            cipher);
+    cipher = wpa_cipher_to_cipher_suite(params->group_suite);
+    nla_put_u32(msg, NL80211_ATTR_CIPHER_SUITE_GROUP, cipher);
+    nla_put_u32(msg, NL80211_ATTR_AKM_SUITES, RSN_AUTH_KEY_MGMT_SAE);
+    if (params->rrm_used) {
+        nla_put_flag(msg, NL80211_ATTR_USE_RRM);
+    }
+    nla_put(msg, NL80211_ATTR_IE, params->wpa_ie_len, params->wpa_ie);
+    ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+    if (ret == 0) {
+        return 0;
+    }
+    wifi_hal_error_print("%s:%d: associate command failed: ret=%d (%s)\n", __func__, __LINE__,
+            ret, strerror(-ret));
+
+    return -1;
+}
+
+int wifi_supplicant_drv_authenticate(void *priv, struct wpa_driver_auth_params *params)
+{
+    wifi_interface_info_t *interface = NULL;
+    interface = (wifi_interface_info_t *)priv;
+    struct nl_msg *msg;
+    int ret;
+    wifi_vap_security_t *security;
+
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+
+    security = &interface->vap_info.u.sta_info.security;
+
+    if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_AUTHENTICATE)) == NULL) {
+        return -1;
+    }
+    nla_put(msg, NL80211_ATTR_SSID, params->ssid_len, params->ssid);
+    nla_put(msg, NL80211_ATTR_MAC, ETH_ALEN, params->bssid);
+    nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ, params->freq);
+
+    if ((security->mode == wifi_security_mode_wpa3_personal) ||
+        (security->mode == wifi_security_mode_wpa3_enterprise) ||
+        (security->mode == wifi_security_mode_wpa3_transition)) {
+        nla_put(msg, NL80211_ATTR_SAE_DATA, params->auth_data_len, params->auth_data);
+        nla_put_u32(msg, NL80211_ATTR_AUTH_TYPE, NL80211_AUTHTYPE_SAE);
+    } else {
+        nla_put_u32(msg, NL80211_ATTR_AUTH_TYPE, NL80211_AUTHTYPE_OPEN_SYSTEM);
+    }
+
+    ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+    if (ret == 0) {
+        return 0;
+    }
+    wifi_hal_error_print("%s:%d: autheticate command failed: ret=%d (%s)\n", __func__, __LINE__,
+            ret, strerror(-ret));
+    return -1;
+}
+
+int wifi_supplicant_drv_get_bssid(void *priv, u8 *bssid)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    wifi_interface_info_t *interface = NULL;
+    interface = (wifi_interface_info_t *)priv;
+
+    os_memcpy(bssid, interface->wpa_s.current_bss->bssid, ETH_ALEN);
     return 0;
 }
+#endif //CONFIG_WIFI_EMULATOR
 
 int     wifi_drv_send_eapol(void *priv, const u8 *addr, const u8 *data,
                     size_t data_len, int encrypt,
@@ -12098,7 +13425,6 @@ int     wifi_drv_set_key(const char *ifname, void *priv, enum wpa_alg alg,
         struct nlattr *types;
 
         types = nla_nest_start(msg, NL80211_ATTR_KEY_DEFAULT_TYPES);
-
         nla_put_flag(msg, NL80211_KEY_DEFAULT_TYPE_UNICAST);
         nla_nest_end(msg, types);
     }
@@ -13203,3 +14529,157 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
 #endif
 };
 
+#ifdef CONFIG_WIFI_EMULATOR
+const struct wpa_driver_ops g_wpa_supplicant_driver_nl80211_ops = {
+    .name = "nl80211",
+    .desc = "Linux nl80211/cfg80211",
+    .get_bssid = wifi_supplicant_drv_get_bssid,
+    .get_ssid = wifi_drv_get_ssid,
+    .set_key = wifi_drv_set_key,
+    .scan2 = wifi_drv_scan2,
+    .sched_scan = wifi_drv_sched_scan,
+    .stop_sched_scan = wifi_drv_stop_sched_scan,
+    .get_scan_results2 = wifi_drv_get_scan_results,
+    .abort_scan = wifi_drv_abort_scan,
+    .deauthenticate = wifi_drv_deauthenticate,
+    .authenticate = wifi_supplicant_drv_authenticate,
+    .associate = wifi_supplicant_drv_associate,
+    .global_init = wifi_drv_global_init,
+    .global_deinit = wifi_drv_global_deinit,
+    .init2 = wifi_driver_nl80211_init,
+    .deinit = wifi_drv_deinit,
+    .get_capa = wifi_drv_get_capa,
+    .set_operstate = wifi_drv_set_operstate,
+    .set_supp_port = wifi_drv_set_supp_port,
+    .set_country = wifi_drv_set_country,
+    .get_country = wifi_drv_get_country,
+    .set_ap = wifi_drv_set_ap,
+    .set_acl = wifi_drv_set_acl,
+    .if_add = wifi_drv_if_add,
+    .if_remove = wifi_drv_if_remove,
+    .send_mlme = wifi_drv_send_mlme,
+    .get_hw_feature_data = wifi_drv_get_hw_feature_data,
+    .sta_add = wifi_drv_sta_add,
+    .sta_remove = wifi_drv_sta_remove,
+    .hapd_send_eapol = wifi_drv_hapd_send_eapol,
+    .sta_set_flags = wifi_drv_sta_set_flags,
+    .sta_set_airtime_weight = wifi_drv_sta_set_airtime_weight,
+    .hapd_init = wifi_drv_init,
+    .hapd_deinit = wifi_drv_deinit,
+    .set_wds_sta = wifi_drv_set_wds_sta,
+    .get_seqnum = wifi_drv_get_seqnum,
+    .flush = wifi_drv_flush,
+    .get_inact_sec = wifi_drv_get_inact_sec,
+    .sta_clear_stats = wifi_drv_sta_clear_stats,
+    .set_rts = wifi_drv_set_rts,
+    .set_frag = wifi_drv_set_frag,
+    .set_tx_queue_params = wifi_drv_set_tx_queue_params,
+    .set_sta_vlan = wifi_drv_set_sta_vlan,
+    .sta_deauth = wifi_drv_sta_deauth,
+    .sta_notify_deauth = wifi_drv_sta_notify_deauth,
+    .wps_event_notify_cb = wifi_drv_wps_event_notify_cb,
+    .sta_disassoc = wifi_drv_sta_disassoc,
+    .read_sta_data = wifi_drv_read_sta_data,
+    .set_freq = wifi_drv_set_freq,
+    .send_action = wifi_drv_send_action,
+    .send_action_cancel_wait = wifi_drv_send_action_cancel_wait,
+    .remain_on_channel = wifi_drv_remain_on_channel,
+    .cancel_remain_on_channel = wifi_drv_cancel_remain_on_channel,
+    .probe_req_report = wifi_drv_probe_req_report,
+    .deinit_ap = wifi_drv_deinit_ap,
+    .deinit_p2p_cli = wifi_drv_deinit_p2p_cli,
+    .resume = wifi_drv_resume,
+    .signal_monitor = wifi_drv_signal_monitor,
+    .signal_poll = wifi_drv_signal_poll,
+#if HOSTAPD_VERSION < 210 //2.10
+    .channel_info = wifi_drv_channel_info,
+#endif
+    .set_param = wifi_drv_set_param,
+    .get_radio_name = wifi_drv_get_radio_name,
+    .add_pmkid = wifi_drv_add_pmkid,
+    .remove_pmkid = wifi_drv_remove_pmkid,
+    .flush_pmkid = wifi_drv_flush_pmkid,
+    .set_rekey_info = wifi_drv_set_rekey_info,
+    .poll_client = wifi_drv_poll_client,
+    .set_p2p_powersave = wifi_drv_set_p2p_powersave,
+    .start_dfs_cac = wifi_drv_start_radar_detection,
+    .stop_ap = wifi_drv_stop_ap,
+#ifdef CONFIG_TDLS
+    .send_tdls_mgmt = wifi_drv_send_tdls_mgmt,
+    .tdls_oper = wifi_drv_tdls_oper,
+    .tdls_enable_channel_switch = wifi_drv_tdls_enable_channel_switch,
+    .tdls_disable_channel_switch = wifi_drv_tdls_disable_channel_switch,
+#endif /* CONFIG_TDLS */
+    .update_ft_ies = wifi_drv_update_ft_ies,
+    .update_dh_ie = wifi_drv_update_dh_ie,
+    .get_mac_addr = wifi_drv_get_macaddr,
+    .get_survey = wifi_drv_get_survey,
+    .status = wifi_drv_status,
+    .switch_channel = wifi_drv_switch_channel,
+#ifdef ANDROID_P2P
+    .set_noa = wifi_drv_set_p2p_noa,
+    .get_noa = wifi_drv_get_p2p_noa,
+    .set_ap_wps_ie = wifi_drv_set_ap_wps_p2p_ie,
+#endif /* ANDROID_P2P */
+#ifdef ANDROID
+#ifndef ANDROID_LIB_STUB
+    .driver_cmd = wifi_drv_driver_cmd,
+#endif /* !ANDROID_LIB_STUB */
+#endif /* ANDROID */
+    .vendor_cmd = wifi_drv_vendor_cmd,
+    .set_qos_map = wifi_drv_set_qos_map,
+    .set_wowlan = wifi_drv_set_wowlan,
+    .set_mac_addr = wifi_drv_set_mac_addr,
+#ifdef CONFIG_MESH
+    .init_mesh = wifi_drv_init_mesh,
+    .join_mesh = wifi_drv_join_mesh,
+    .leave_mesh = wifi_drv_leave_mesh,
+    .probe_mesh_link = wifi_drv_probe_mesh_link,
+#endif /* CONFIG_MESH */
+    .br_add_ip_neigh = wifi_drv_br_add_ip_neigh,
+    .br_delete_ip_neigh = wifi_drv_br_delete_ip_neigh,
+    .br_port_set_attr = wifi_drv_br_port_set_attr,
+    .br_set_net_param = wifi_drv_br_set_net_param,
+    .add_tx_ts = wifi_drv_add_ts,
+    .del_tx_ts = wifi_drv_del_ts,
+    .get_ifindex = wifi_drv_get_ifindex,
+#ifdef CONFIG_DRIVER_NL80211_QCA
+    .roaming = wifi_drv_roaming,
+    .disable_fils = wifi_drv_disable_fils,
+    .do_acs = wifi_drv_do_acs,
+    .set_band = wifi_drv_set_band,
+    .get_pref_freq_list = wifi_drv_get_pref_freq_list,
+    .set_prob_oper_freq = wifi_drv_set_prob_oper_freq
+    .p2p_lo_start = wifi_drv_p2p_lo_start,
+    .p2p_lo_stop = wifi_drv_p2p_lo_stop,
+    .set_default_scan_ies = wifi_drv_set_default_scan_ies,
+    .set_tdls_mode = wifi_drv_set_tdls_mode,
+#ifdef CONFIG_MBO
+    .get_bss_transition_status = wifi_drv_get_bss_transition_status,
+    .ignore_assoc_disallow = wifi_drv_ignore_assoc_disallow,
+#endif /* CONFIG_MBO */
+    .set_bssid_blacklist = wifi_drv_set_bssid_blacklist,
+#endif /* CONFIG_DRIVER_NL80211_QCA */
+    .configure_data_frame_filters = wifi_drv_configure_data_frame_filters,
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+    .get_ext_capab = wifi_drv_get_ext_capab,
+#endif /* CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT */
+    .update_connect_params = wifi_drv_update_connection_params,
+    .send_external_auth_status = wifi_drv_send_external_auth_status,
+    .set_4addr_mode = wifi_drv_set_4addr_mode,
+#ifdef CONFIG_VENDOR_COMMANDS
+    .get_aid = wifi_drv_get_aid,
+    .free_aid = wifi_drv_free_aid,
+#ifdef CONFIG_USE_HOSTAP_BTM_PATCH
+    /* RRM/BTM support*/
+    .get_vap_measurements = wifi_drv_get_vap_measurements,
+    .get_radio_info = wifi_drv_get_radio_info,
+    .get_sta_measurements = wifi_drv_get_sta_measurements,
+#endif // CONFIG_USE_HOSTAP_BTM_PATCH
+#endif // CONFIG_VENDOR_COMMANDS
+    .radius_eap_failure = wifi_drv_send_radius_eap_failure,
+#ifdef CMXB7_PORT
+    .set_chan_dfs_state = nl80211_set_channel_dfs_state,
+#endif
+};
+#endif //CONFIG_WIFI_EMULATOR

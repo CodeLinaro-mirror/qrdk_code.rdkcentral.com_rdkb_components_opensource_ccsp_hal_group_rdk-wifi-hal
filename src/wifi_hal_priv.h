@@ -21,6 +21,7 @@
 #ifndef WIFI_HAL_PRIV_H
 #define WIFI_HAL_PRIV_H
 
+#include <stdint.h>
 #include <utils/includes.h>
 #include "utils/common.h"
 #include "utils/eloop.h"
@@ -63,6 +64,13 @@
 #include "wifi_hal_wnm_rrm.h"
 #include "collection.h"
 #include "driver.h"
+
+#ifdef CONFIG_WIFI_EMULATOR
+#include "wpa_supplicant_i.h"
+#include "bss.h"
+#include "sme.h"
+#endif
+
 /*
 switch to use nl80211_copy.h because 'linux/nl80211.h' from linux header does not contain
 6GHz definitions. The 6GHz defines for nl80211 are in hostapd 2.10 but not hostapd 2.9.
@@ -216,7 +224,9 @@ extern "C" {
 #define BM_SENT_E_ASSOC         (1 << 1)
 
 extern const struct wpa_driver_ops g_wpa_driver_nl80211_ops;
-
+#ifdef CONFIG_WIFI_EMULATOR
+extern const struct wpa_driver_ops g_wpa_supplicant_driver_nl80211_ops;
+#endif
 typedef struct wifi_enum_to_str_map
 {
     int enum_val;
@@ -455,6 +465,13 @@ typedef struct wifi_interface_info_t {
 #endif
     /* Wi-Fi band steering sta_list_map */
     hash_map_t  *bm_sta_map;
+#ifdef CONFIG_WIFI_EMULATOR
+    unsigned char *ie;
+    size_t ie_len;
+    unsigned char *beacon_ie;
+    size_t beacon_ie_len;
+    struct wpa_supplicant wpa_s;
+#endif
 } wifi_interface_info_t;
 
 #define MAX_RATES   16
@@ -804,6 +821,11 @@ int     nl80211_update_interface(wifi_interface_info_t *interface);
 int     nl80211_interface_enable(const char *ifname, bool enable);
 void    nl80211_steering_event(UINT steeringgroupIndex, wifi_steering_event_t *event);
 int     nl80211_connect_sta(wifi_interface_info_t *interface);
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
+int     wifi_hal_emu_set_radio_channel_stats(unsigned int radio_index, bool emu_state, wifi_channelStats_t *chan_stat, unsigned int count, unsigned int phy_index, unsigned int interface_index);
+int     wifi_hal_emu_set_assoc_clients_stats(unsigned int vap_index, bool emu_state, wifi_associated_dev3_t *assoc_cli_stat, unsigned int count, unsigned int phy_index, unsigned int interface_index);
+int     wifi_hal_emu_set_radio_temp (unsigned int radio_index, bool emu_state, int temperature, unsigned int phy_index, unsigned int interface_index);
+#endif
 int     nl80211_start_scan(wifi_interface_info_t *interface, uint flags,
         unsigned int num_freq, unsigned int  *freq_list, unsigned int dwell_time,
         unsigned int num_ssid,  ssid_t *ssid_list);
@@ -1148,6 +1170,12 @@ int str_list_append(char *dest, size_t dest_size, const char *src);
 int wifi_ieee80211Variant_to_str(char *dest, size_t dest_size, wifi_ieee80211Variant_t variant);
 int wifi_channelBandwidth_to_str(char *dest, size_t dest_size, wifi_channelBandwidth_t bandwidth);
 int wifi_bitrate_to_str(char *dest, size_t dest_size, wifi_bitrate_t bitrate);
+#ifdef CONFIG_WIFI_EMULATOR
+void init_interface_map();
+void rearrange_interfaces_map();
+void update_interfaces_map(unsigned int phy_index, unsigned int interface_radio_index);
+void update_interface_names(unsigned int phy_index, char *interface_name);
+#endif
 
 static inline enum nl80211_iftype wpa_driver_nl80211_if_type(enum wpa_driver_if_type type)
 {

@@ -38,7 +38,9 @@
 #include "wifi_hal.h"
 #include "wifi_hal_priv.h"
 #include "ap/dfs.h"
-
+#ifdef CONFIG_WIFI_EMULATOR
+#include "config_supplicant.h"
+#endif
 int no_seq_check(struct nl_msg *msg, void *arg)
 {
     return NL_OK;
@@ -98,6 +100,100 @@ static void nl80211_del_station_event(wifi_interface_info_t *interface, struct n
     wpa_supplicant_event(&interface->u.ap.hapd, EVENT_DISASSOC, &event);
 }
 #endif
+
+#ifdef CONFIG_WIFI_EMULATOR
+static void nl80211_parse_wmm_params(struct nlattr *wmm_attr,
+        struct wmm_params *wmm_params)
+{
+    struct nlattr *wmm_info[NL80211_STA_WME_MAX + 1];
+    static struct nla_policy wme_policy[NL80211_STA_WME_MAX + 1] = {
+        [NL80211_STA_WME_UAPSD_QUEUES] = { .type = NLA_U8 },
+    };
+
+    if (!wmm_attr ||
+            nla_parse_nested(wmm_info, NL80211_STA_WME_MAX, wmm_attr,
+                wme_policy) ||
+            !wmm_info[NL80211_STA_WME_UAPSD_QUEUES])
+        return;
+
+    wmm_params->uapsd_queues =
+        nla_get_u8(wmm_info[NL80211_STA_WME_UAPSD_QUEUES]);
+    wmm_params->info_bitmap |= WMM_PARAMS_UAPSD_QUEUES_INFO;
+}
+
+static void nl80211_associate_event(wifi_interface_info_t *interface, struct nlattr **tb)
+{
+    union wpa_event_data event;
+    const struct ieee80211_mgmt *mgmt;
+    u16 status = 0;
+    size_t len = 0;
+
+    wifi_hal_dbg_print("%s:%d: Enter \n", __func__, __LINE__);
+    if (tb[NL80211_ATTR_FRAME]) {
+        len = nla_len(tb[NL80211_ATTR_FRAME]);
+        mgmt = (const struct ieee80211_mgmt *) nla_data(tb[NL80211_ATTR_FRAME]);
+        status = le_to_host16(mgmt->u.assoc_resp.status_code);
+        if (status != WLAN_STATUS_SUCCESS) {
+            os_memset(&event, 0, sizeof(event));
+            event.assoc_reject.bssid = mgmt->bssid;
+            if (len > 24 + sizeof(mgmt->u.assoc_resp)) {
+                event.assoc_reject.resp_ies =
+                    (u8 *) mgmt->u.assoc_resp.variable;
+                event.assoc_reject.resp_ies_len =
+                    len - 24 - sizeof(mgmt->u.assoc_resp);
+            }
+            event.assoc_reject.status_code = status;
+
+            wpa_supplicant_event_wpa(&interface->wpa_s, EVENT_ASSOC_REJECT, &event);
+            return;
+        }
+        memset(&event, 0, sizeof(event));
+        event.assoc_info.resp_frame = nla_data(tb[NL80211_ATTR_FRAME]);
+        event.assoc_info.resp_frame_len = nla_len(tb[NL80211_ATTR_FRAME]);
+        if (len > 24 + sizeof(mgmt->u.assoc_resp)) {
+            event.assoc_info.resp_ies = (u8 *) mgmt->u.assoc_resp.variable;
+            event.assoc_info.resp_ies_len =
+                len - 24 - sizeof(mgmt->u.assoc_resp);
+        }
+        if(tb[NL80211_ATTR_REQ_IE]) {
+            event.assoc_info.req_ies = nla_data(tb[NL80211_ATTR_REQ_IE]);
+            event.assoc_info.req_ies_len = nla_len(tb[NL80211_ATTR_REQ_IE]);
+        }
+        nl80211_parse_wmm_params(tb[NL80211_ATTR_STA_WME], &event.assoc_info.wmm_params);
+    }
+    wpa_supplicant_event_wpa(&interface->wpa_s, EVENT_ASSOC, &event);
+    return;
+}
+
+
+static void nl80211_authenticate_event(wifi_interface_info_t *interface, struct nlattr **tb)
+{
+    union wpa_event_data event;
+    const struct ieee80211_mgmt *mgmt;
+
+    wifi_hal_dbg_print("%s:%d: Enter \n", __func__, __LINE__);
+    if (tb[NL80211_ATTR_FRAME]) {
+        mgmt = (const struct ieee80211_mgmt *) nla_data(tb[NL80211_ATTR_FRAME]);
+        memcpy(event.auth.peer, mgmt->sa, ETH_ALEN);
+        event.auth.auth_type = le_to_host16(mgmt->u.auth.auth_alg);
+        event.auth.auth_transaction = le_to_host16(mgmt->u.auth.auth_transaction);
+        event.auth.status_code = le_to_host16(mgmt->u.auth.status_code);
+        size_t len = nla_len(tb[NL80211_ATTR_FRAME]);
+        if (len > 24 + sizeof(mgmt->u.auth)) {
+            event.auth.ies = mgmt->u.auth.variable;
+            event.auth.ies_len = len - 24 - sizeof(mgmt->u.auth);
+        }
+
+    } else {
+        wifi_hal_dbg_print("%s:%d: NO FRAME \n", __func__, __LINE__);
+    }
+
+    wpa_supplicant_event_wpa(&interface->wpa_s, EVENT_AUTH, &event);
+
+    return;
+}
+#endif
+
 static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, struct nlattr **tb)
 {
     struct nlattr *frame, *addr, *cookie, *ack, *attr;
@@ -441,8 +537,11 @@ static void nl80211_connect_event(wifi_interface_info_t *interface, struct nlatt
     }
 
     update_wpa_sm_params(interface);
-    update_eapol_sm_params(interface);
-    eapol_sm_notify_portEnabled(interface->u.sta.wpa_sm->eapol, TRUE);
+
+    if (sec->mode != wifi_security_mode_none) {
+        update_eapol_sm_params(interface);
+        eapol_sm_notify_portEnabled(interface->u.sta.wpa_sm->eapol, TRUE);
+    }
 
     if (interface->u.sta.pending_rx_eapol) {
         struct ieee802_1x_hdr *hdr;
@@ -463,7 +562,9 @@ static void nl80211_connect_event(wifi_interface_info_t *interface, struct nlatt
     if (sec->mode == wifi_security_mode_none) {
         wpa_sm_set_state(interface->u.sta.wpa_sm, WPA_COMPLETED);
     }
-
+#ifdef CONFIG_WIFI_EMULATOR
+    wpa_supplicant_cancel_auth_timeout(&interface->wpa_s);
+#endif
     interface->u.sta.state = WPA_ASSOCIATED;
 }
 
@@ -480,7 +581,6 @@ static void nl80211_disconnect_event(wifi_interface_info_t *interface, struct nl
 
     vap = &interface->vap_info;
     interface->u.sta.state = WPA_DISCONNECTED;
-
     callbacks = get_hal_device_callbacks();
 
     if (callbacks->sta_conn_status_callback) {
@@ -492,6 +592,11 @@ static void nl80211_disconnect_event(wifi_interface_info_t *interface, struct nl
         callbacks->sta_conn_status_callback(vap->vap_index, &bss, &sta);
     }
 
+#ifdef CONFIG_WIFI_EMULATOR
+    wpa_supplicant_cancel_auth_timeout(&interface->wpa_s);
+    interface->wpa_s.disconnected = 1;
+    wpa_supplicant_event_wpa(&interface->wpa_s, EVENT_DISASSOC, NULL);
+#endif
     if (interface->u.sta.wpa_sm != NULL) {
         eapol_sm_deinit(interface->u.sta.wpa_sm->eapol);
         interface->u.sta.wpa_sm->eapol = NULL;
@@ -519,7 +624,6 @@ static void nl80211_disconnect_event(wifi_interface_info_t *interface, struct nl
     if (tb[NL80211_ATTR_DISCONNECTED_BY_AP] == NULL) {
         wifi_hal_dbg_print("%s:%d: disconnected by ap attribute absent\n", __func__, __LINE__);
     }
-
 }
 
 bool is_channel_supported_on_radio(wifi_freq_bands_t l_band, unsigned int channel)
@@ -1239,7 +1343,14 @@ static void do_process_drv_event(wifi_interface_info_t *interface, int cmd, stru
     case NL80211_CMD_CONNECT:
         nl80211_connect_event(interface, tb);
         break;
-
+#ifdef CONFIG_WIFI_EMULATOR
+    case NL80211_CMD_AUTHENTICATE:
+        nl80211_authenticate_event(interface, tb);
+        break;
+    case NL80211_CMD_ASSOCIATE:
+        nl80211_associate_event(interface, tb);
+        break;
+#endif
     case NL80211_CMD_DISCONNECT:
         nl80211_disconnect_event(interface, tb);
         break;

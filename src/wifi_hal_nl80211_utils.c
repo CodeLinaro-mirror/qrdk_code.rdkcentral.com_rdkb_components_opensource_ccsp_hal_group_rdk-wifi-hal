@@ -38,6 +38,10 @@
 #include "wifi_hal.h"
 #include "wifi_hal_priv.h"
 
+#ifdef CONFIG_WIFI_EMULATOR
+#define MAX_CLIENTS 3
+wifi_interface_name_idex_map_t *interface_index_map = NULL;
+#else
 wifi_interface_name_idex_map_t interface_index_map[] = {
 #ifdef RASPBERRY_PI_PORT
     {0, 0,  "wlan0",     "brlan0",    0,    0,     "private_ssid_2g"},
@@ -281,10 +285,13 @@ wifi_interface_name_idex_map_t interface_index_map[] = {
     {0, 0,  "wl0",     "",    0,    14,     "mesh_sta_2g"},
     {1, 1,  "wl1",     "",    0,    15,     "mesh_sta_5g"},
 #endif
-
     // for Intel based platforms
 };
+#endif
 
+#ifdef CONFIG_WIFI_EMULATOR
+static radio_interface_mapping_t *l_radio_interface_map = NULL;
+#else
 static radio_interface_mapping_t l_radio_interface_map[] = {
 #if defined(TCXB7_PORT) || defined(SKYSR213_PORT) || defined(TCHCBRV2_PORT)
     { 0, 0, "radio1", "wl0"},
@@ -330,6 +337,7 @@ static radio_interface_mapping_t l_radio_interface_map[] = {
     { 1, 1, "radio2", "wlan1"},
 #endif
 };
+#endif
 
 const wifi_driver_info_t  driver_info = {
 #ifdef RASPBERRY_PI_PORT
@@ -491,7 +499,7 @@ const wifi_driver_info_t  driver_info = {
 #ifdef XB10_PORT // for Broadcom based platforms
     "xb10",
     "dhd",
-#ifdef WPS_VBVXB10_INFO
+#if defined(WPS_VBVXB10_INFO) || defined(CONFIG_WIFI_EMULATOR)
     {"Xfinity Wireless Gateway","Technicolor","XB10","CGM601TCOM","Model Description","Model URL","267","WPS Access Point","Manufacturer URL"},
 #endif
 #ifdef WPS_SERCOMMXB10_INFO
@@ -988,10 +996,47 @@ wifi_country_radio_op_class_t other_op_class = {
     }
 };
 
+int get_sizeof_interfaces_index_map() {
+#ifdef CONFIG_WIFI_EMULATOR
+    int count = 0;
+    wifi_interface_name_idex_map_t *tmp_interface_index_map = interface_index_map;
+    for(count = 0;(tmp_interface_index_map != NULL);) {
+        if (strstr(tmp_interface_index_map->vap_name, "sta")) {
+            tmp_interface_index_map++;
+            count++;
+        } else {
+            break;
+        }
+    }
+    return count;
+#else
+    return (sizeof(interface_index_map)/sizeof(wifi_interface_name_idex_map_t));
+#endif
+}
+
+int get_sizeof_radio_interfaces_map()
+{
+#ifdef CONFIG_WIFI_EMULATOR
+    int count = 0;
+    radio_interface_mapping_t *tmp_radio_interface_map = l_radio_interface_map;
+    for(count = 0;(tmp_radio_interface_map != NULL);) {
+        if (strstr(tmp_radio_interface_map->radio_name, "radio")) {
+            tmp_radio_interface_map++;
+            count++;
+        } else {
+            break;
+        }
+    }
+    return count;
+#else
+    return (sizeof(l_radio_interface_map)/sizeof(radio_interface_mapping_t));
+#endif
+}
+
 BOOL is_wifi_hal_vap_private(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "private_ssid", strlen("private_ssid")) == 0)) {
             return true;
@@ -1003,7 +1048,7 @@ BOOL is_wifi_hal_vap_private(UINT ap_index)
 BOOL is_wifi_hal_vap_xhs(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "iot_ssid", strlen("iot_ssid")) == 0)) {
             return true;
@@ -1015,7 +1060,7 @@ BOOL is_wifi_hal_vap_xhs(UINT ap_index)
 BOOL is_wifi_hal_vap_hotspot(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "hotspot", strlen("hotspot")) == 0)) {
             return true;
@@ -1027,7 +1072,7 @@ BOOL is_wifi_hal_vap_hotspot(UINT ap_index)
 BOOL is_wifi_hal_vap_hotspot_from_interfacename(char *interface_name)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((strcmp(interface_index_map[index].interface_name, interface_name) == 0) &&
                 (strncmp(interface_index_map[index].vap_name, "hotspot", strlen("hotspot")) == 0)) {
             return true;
@@ -1041,7 +1086,7 @@ BOOL is_wifi_hal_6g_radio_from_interfacename(char *interface_name)
     unsigned char index = 0;
     wifi_radio_info_t *radio;
 
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if (strcmp(interface_index_map[index].interface_name, interface_name) == 0) {
             radio = get_radio_by_rdk_index(interface_index_map[index].rdk_radio_index);
             if (radio == NULL) {
@@ -1062,7 +1107,7 @@ BOOL is_wifi_hal_6g_radio_from_interfacename(char *interface_name)
 BOOL is_wifi_hal_vap_hotspot_open(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "hotspot_open", strlen("hotspot_open")) == 0)) {
             return true;
@@ -1074,7 +1119,7 @@ BOOL is_wifi_hal_vap_hotspot_open(UINT ap_index)
 BOOL is_wifi_hal_vap_lnf(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "lnf", strlen("lnf")) == 0)) {
             return true;
@@ -1086,7 +1131,7 @@ BOOL is_wifi_hal_vap_lnf(UINT ap_index)
 BOOL is_wifi_hal_vap_lnf_psk(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "lnf_psk", strlen("lnf_psk")) == 0)) {
             return true;
@@ -1098,7 +1143,7 @@ BOOL is_wifi_hal_vap_lnf_psk(UINT ap_index)
 BOOL is_wifi_hal_vap_mesh(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "mesh", strlen("mesh")) == 0)) {
             return true;
@@ -1110,7 +1155,7 @@ BOOL is_wifi_hal_vap_mesh(UINT ap_index)
 BOOL is_wifi_hal_vap_mesh_backhaul(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "mesh_backhaul", strlen("mesh_backhaul")) == 0)) {
             return true;
@@ -1122,7 +1167,7 @@ BOOL is_wifi_hal_vap_mesh_backhaul(UINT ap_index)
 BOOL is_wifi_hal_vap_hotspot_secure(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "hotspot_secure", strlen("hotspot_secure")) == 0)) {
             return true;
@@ -1134,7 +1179,7 @@ BOOL is_wifi_hal_vap_hotspot_secure(UINT ap_index)
 BOOL is_wifi_hal_vap_lnf_radius(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "lnf_radius", strlen("lnf_radius")) == 0)) {
             return true;
@@ -1146,7 +1191,7 @@ BOOL is_wifi_hal_vap_lnf_radius(UINT ap_index)
 BOOL is_wifi_hal_vap_mesh_sta(UINT ap_index)
 {
     unsigned char index = 0;
-    for (index = 0; index < ARRAY_SZ(interface_index_map); index++) {
+    for (index = 0; index < get_sizeof_interfaces_index_map(); index++) {
         if ((interface_index_map[index].index == ap_index) &&
                 (strncmp(interface_index_map[index].vap_name, "mesh_sta", strlen("mesh_sta")) == 0)) {
             return true;
@@ -1202,7 +1247,7 @@ int get_interface_name_from_radio_index(uint8_t radio_index, char *interface_nam
 {
     uint8_t i = 0;
 
-    for (i = 0; i < ARRAY_SZ(l_radio_interface_map); i++) {
+    for (i = 0; i < get_sizeof_radio_interfaces_map(); i++) {
         if (l_radio_interface_map[i].radio_index == radio_index) {
             strncpy(interface_name, l_radio_interface_map[i].interface_name, strlen(l_radio_interface_map[i].interface_name));
             return RETURN_OK;
@@ -1216,7 +1261,7 @@ int get_rdk_radio_index(unsigned int phy_index)
 {
     wifi_interface_name_idex_map_t *map;
     unsigned int i;
-    for (i = 0; i < sizeof(interface_index_map)/sizeof(wifi_interface_name_idex_map_t); i++) {
+    for (i = 0; i < get_sizeof_interfaces_index_map(); i++) {
         map = &interface_index_map[i];
         if ( phy_index == map->phy_index ) {
             return map->rdk_radio_index;
@@ -1235,14 +1280,14 @@ int is_backhaul_interface(wifi_interface_info_t *interface)
 
 void get_wifi_interface_info_map(wifi_interface_name_idex_map_t *interface_map)
 {
-    memcpy(interface_map, interface_index_map, sizeof(interface_index_map));
+    memcpy(interface_map, interface_index_map, get_sizeof_interfaces_index_map()*sizeof(wifi_interface_name_idex_map_t));
 }
 
 int get_ap_vlan_id(char *interface_name)
 {
     int i = 0;
     wifi_interface_name_idex_map_t *map = NULL;
-    for (i = 0; i < sizeof(interface_index_map)/sizeof(wifi_interface_name_idex_map_t); i++) {
+    for (i = 0; i < get_sizeof_interfaces_index_map(); i++) {
         map = &interface_index_map[i];
         if ((strcmp(interface_name, map->interface_name) == 0))  {
             wifi_hal_dbg_print("get_ap_vlan_id %d and returned val is %d\n",map->vlan_id, interface_index_map[i].vlan_id);
@@ -1254,7 +1299,7 @@ int get_ap_vlan_id(char *interface_name)
 
 void get_radio_interface_info_map(radio_interface_mapping_t *radio_interface_map)
 {
-    memcpy(radio_interface_map, l_radio_interface_map, sizeof(l_radio_interface_map));
+    memcpy(radio_interface_map, l_radio_interface_map, get_sizeof_radio_interfaces_map()*sizeof(radio_interface_mapping_t));
 }
 
 wifi_interface_info_t* get_primary_interface(wifi_radio_info_t *radio)
@@ -1363,9 +1408,8 @@ int set_interface_properties(unsigned int phy_index, wifi_interface_info_t *inte
     vap->vap_index = 0;
 
     /* Set interface properties for VAP interfaces */
-    for (i = 0; i < sizeof(interface_index_map)/sizeof(wifi_interface_name_idex_map_t); i++) {
+    for (i = 0; i < get_sizeof_interfaces_index_map(); i++) {
         map = &interface_index_map[i];
-
         if ((strcmp(interface->name, map->interface_name) == 0) &&
             (phy_index == map->phy_index)) {
             vap->radio_index = map->rdk_radio_index;
@@ -1376,9 +1420,8 @@ int set_interface_properties(unsigned int phy_index, wifi_interface_info_t *inte
     }
 
     /* Set interface properties for radio interfaces */
-    for (i = 0; i < sizeof(l_radio_interface_map)/sizeof(radio_interface_mapping_t); i++) {
+    for (i = 0; i < get_sizeof_radio_interfaces_map(); i++) {
         radio_map = &l_radio_interface_map[i];
-
         if ((strcmp(interface->name, radio_map->interface_name) == 0) &&
             (phy_index == radio_map->phy_index)) {
             vap->radio_index = radio_map->radio_index;
@@ -1386,7 +1429,6 @@ int set_interface_properties(unsigned int phy_index, wifi_interface_info_t *inte
             return 0;
         }
     }
-
     wifi_hal_error_print("%s:%d phy_index %d interface%s not found\n", __func__, __LINE__,  phy_index, interface->name);
 
     return -1;
@@ -1410,7 +1452,7 @@ int get_interface_name_from_vap_index(unsigned int vap_index, char *interface_na
         return RETURN_ERR;
     }
 
-    for (l_index = 0; l_index < sizeof(interface_index_map)/sizeof(wifi_interface_name_idex_map_t); l_index++) {
+    for (l_index = 0; l_index < get_sizeof_interfaces_index_map(); l_index++) {
         if (interface_index_map[l_index].index == vap_index) {
             l_interface_name = interface_index_map[l_index].interface_name;
             strncpy(interface_name, l_interface_name, (strlen(l_interface_name) + 1));
@@ -2130,6 +2172,7 @@ void wifi_hal_print(wifi_hal_log_level_t level, const char *format, ...)
     vprintf (format, list);
     va_end(list);
 #else
+#ifndef CONFIG_WIFI_EMULATOR
     if ((access("/nvram/wifiHalDbg", R_OK)) == 0) {
 
         fpg = fopen("/tmp/wifiHal", "a+");
@@ -2150,7 +2193,28 @@ void wifi_hal_print(wifi_hal_log_level_t level, const char *format, ...)
                 return;
         }
     }
+#else
+    if ((access("/nvram/wifiHalDbg", R_OK)) == 0) {
 
+        fpg = fopen("/tmp/wifiEmulatorHal", "a+");
+        if (fpg == NULL) {
+            return;
+        }
+    } else {
+        switch (level) {
+            case WIFI_HAL_LOG_LVL_INFO:
+            case WIFI_HAL_LOG_LVL_ERROR:
+                fpg = fopen("/rdklogs/logs/wifiEmulatorHal.txt", "a+");
+                if (fpg == NULL) {
+                    return;
+                }
+            break;
+            case WIFI_HAL_LOG_LVL_DEBUG:
+            default:
+                return;
+        }
+    }
+#endif
     static const char *level_marker[WIFI_HAL_LOG_LVL_MAX] =
     {
         [WIFI_HAL_LOG_LVL_DEBUG] = "<D>",
@@ -3007,7 +3071,7 @@ int create_ecomode_interfaces(void)
 {
     uint8_t radioIndex;
 
-    for (radioIndex = 0; radioIndex < ARRAY_SZ(l_radio_interface_map); radioIndex++)
+    for (radioIndex = 0; radioIndex < get_sizeof_radio_interfaces_map(); radioIndex++)
     {
         int found = 0, j;
         wifi_radio_info_t *radio;
@@ -3043,7 +3107,7 @@ int create_ecomode_interfaces(void)
           int vapIndex;
           wifi_vap_info_t *vap = NULL;
 
-          for (vapIndex = 0; vapIndex < ARRAY_SZ(interface_index_map); vapIndex++)
+          for (vapIndex = 0; vapIndex < get_sizeof_interfaces_index_map(); vapIndex++)
           {
              wifi_interface_info_t *interface = NULL;
               wifi_hal_dbg_print("%s:%d: Process %s  vap interface to add to the radio\n", __func__, __LINE__, interface_index_map[vapIndex].interface_name);
@@ -3442,3 +3506,117 @@ void re_configure_steering_mac_list(wifi_interface_info_t *interface)
     }
     pthread_mutex_unlock(&g_wifi_hal.steering_data_lock);
 }
+
+#ifdef CONFIG_WIFI_EMULATOR
+void init_interface_map()
+{
+    interface_index_map = (wifi_interface_name_idex_map_t *)malloc(sizeof(wifi_interface_name_idex_map_t)*MAX_CLIENTS);
+    if (interface_index_map != NULL) {
+        memset(interface_index_map, 0, sizeof(wifi_interface_name_idex_map_t)*MAX_CLIENTS);
+    }
+
+    l_radio_interface_map = (radio_interface_mapping_t *)malloc(sizeof(radio_interface_mapping_t)*MAX_CLIENTS);
+    if (l_radio_interface_map != NULL) {
+        memset(l_radio_interface_map, 0, sizeof(radio_interface_mapping_t)*MAX_CLIENTS);
+    }
+
+    return;
+}
+
+void update_interface_names(unsigned int phy_index, char *interface_name)
+{
+    wifi_interface_name_idex_map_t *tmp_interface_index_map = interface_index_map;
+    radio_interface_mapping_t *tmp_radio_interface_map = l_radio_interface_map;
+
+    for (;(tmp_interface_index_map != NULL);) {
+        if ((tmp_interface_index_map->phy_index == phy_index)) {
+            strncpy(tmp_interface_index_map->interface_name, interface_name, sizeof(wifi_interface_name_t));
+            tmp_interface_index_map++;
+            break;
+        }
+        tmp_interface_index_map++;
+    }
+
+    for(;(tmp_radio_interface_map != NULL);) {
+        if ((tmp_radio_interface_map->phy_index == phy_index)) {
+            strncpy(tmp_radio_interface_map->interface_name, interface_name, sizeof(wifi_interface_name_t));
+            tmp_radio_interface_map++;
+            break;
+        }
+        tmp_radio_interface_map++;
+    }
+
+    return;
+}
+
+void update_interfaces_map(unsigned int phy_index, unsigned int interface_radio_index)
+{
+    static unsigned int index = 16;
+    wifi_interface_name_idex_map_t *tmp_interface_index_map = interface_index_map;
+    radio_interface_mapping_t *tmp_radio_interface_map = l_radio_interface_map;
+
+    //Update interface Index map
+    for (;(tmp_interface_index_map != NULL);) {
+        if (!strstr(tmp_interface_index_map->vap_name, "sim_sta")) {
+
+            tmp_interface_index_map->phy_index = phy_index;
+            tmp_interface_index_map->rdk_radio_index = interface_radio_index;
+            strncpy(tmp_interface_index_map->bridge_name, "hwsim0", sizeof(wifi_interface_name_t));
+            tmp_interface_index_map->vlan_id = 100;
+            tmp_interface_index_map->index = index;
+            snprintf(tmp_interface_index_map->vap_name, sizeof(wifi_vap_name_t), "sim_sta_%d", interface_radio_index);
+            break;
+        }
+        tmp_interface_index_map++;
+    }
+
+    //Update radio Interface map
+    for(;(tmp_radio_interface_map != NULL);) {
+        if (!strstr(tmp_radio_interface_map->radio_name, "radio")) {
+            tmp_radio_interface_map->phy_index = phy_index;
+            tmp_radio_interface_map->radio_index = interface_radio_index;
+            snprintf(tmp_radio_interface_map->radio_name, sizeof(tmp_radio_interface_map->radio_name), "radio%d", tmp_radio_interface_map->radio_index+1);
+            index++;
+            break;
+        }
+        tmp_radio_interface_map++;
+    }
+    return;
+}
+
+void rearrange_interfaces_map()
+{
+    int interface_count = 0, radio_interface_count = 0;
+    wifi_interface_name_idex_map_t *tmp_interface_index_map = interface_index_map;
+    radio_interface_mapping_t *tmp_radio_interface_map = l_radio_interface_map;
+
+    interface_count = get_sizeof_interfaces_index_map();
+    radio_interface_count = get_sizeof_radio_interfaces_map();
+
+    tmp_interface_index_map = (wifi_interface_name_idex_map_t *)malloc(interface_count*sizeof(wifi_interface_name_idex_map_t));
+    if (tmp_interface_index_map != NULL) {
+        memset(tmp_interface_index_map, 0, interface_count*sizeof(wifi_interface_name_idex_map_t));
+    }
+
+    tmp_radio_interface_map = (radio_interface_mapping_t *)malloc(radio_interface_count*sizeof(radio_interface_mapping_t));
+    if (tmp_radio_interface_map != NULL) {
+        memset(tmp_radio_interface_map, 0, radio_interface_count*sizeof(radio_interface_mapping_t));
+    }
+
+    memcpy(tmp_interface_index_map, interface_index_map, interface_count*sizeof(wifi_interface_name_idex_map_t));
+    memcpy(tmp_radio_interface_map, l_radio_interface_map, radio_interface_count*sizeof(radio_interface_mapping_t));
+
+    if (interface_index_map != NULL) {
+        free(interface_index_map);
+    }
+    if(l_radio_interface_map != NULL) {
+        free(l_radio_interface_map);
+    }
+
+    interface_index_map = tmp_interface_index_map;
+    l_radio_interface_map = tmp_radio_interface_map;
+    
+    return;
+}
+#endif
+
