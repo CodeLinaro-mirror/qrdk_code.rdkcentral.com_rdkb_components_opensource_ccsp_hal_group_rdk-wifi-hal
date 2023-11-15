@@ -400,12 +400,15 @@ INT wifi_hal_getAssociationReqIEs(  UINT apIndex,
       wifi_hal_error_print("%s:%d:interface for ap index:%d not found\n", __func__, __LINE__, apIndex);
       return RETURN_ERR;
     }
-    char* mac = (char*) &clientMacAddress[0];
-
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-    station = ap_get_sta(&interface->u.ap.hapd, mac);
+    station = ap_get_sta(&interface->u.ap.hapd, (const u8 *) clientMacAddress);
+    if (req_ies_size < station->assoc_req_len) {
+      wifi_hal_error_print("%s:%d: req_ies_size %u is too small (should be at least %u)\n", __func__, __LINE__, req_ies_size, station->assoc_req_len);
+      pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+      return RETURN_ERR;
+    }
 
-    strcpy(req_ies, station->assoc_req);
+    memcpy(req_ies, station->assoc_req, station->assoc_req_len);
     *req_ies_len = station->assoc_req_len;
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
     return 0;

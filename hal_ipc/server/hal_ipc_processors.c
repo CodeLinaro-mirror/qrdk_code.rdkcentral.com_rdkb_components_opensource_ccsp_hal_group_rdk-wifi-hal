@@ -4,15 +4,14 @@
 #include <string.h>
 #include "hal_ipc.h"
 
-int client_data_len = 0;
-unsigned char *client_scratch_buf = NULL;
-
 //--------------------------------------------------------------------------------------------------
-static void cleanup_client_data(void)
+static void cleanup_client_data(unsigned char **client_scratch_buf, int client_data_len)
 {
     if (client_data_len > sizeof(hal_ipc_processor_desc_t)) {
-        free(client_scratch_buf);
-        client_scratch_buf = NULL;
+        if (*client_scratch_buf != NULL) {
+            free(*client_scratch_buf);
+            *client_scratch_buf = NULL;
+        }
     }
 }
 
@@ -52,7 +51,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
 
     wifi_hal_dbg_print("%s:%d Enter: executing %s api in server\n", __func__, __LINE__, desc->name);
 
-    client_data_len = desc->len;
+    int client_data_len = desc->len;
     unsigned char *client_scratch_buf = desc->scratch_buf;
 
     desc->len = sizeof(hal_ipc_processor_desc_t);
@@ -146,7 +145,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 goto error_happened;
             }
             // free memory allocated for client's input data in calling function
-            cleanup_client_data();
+            cleanup_client_data(&client_scratch_buf, client_data_len);
 
             // call OneWifi monitor functions to collect wifi_neighbor_ap2_t
             app_get_radio_channel_stats_t callback_fn_chan_stats = hal_ipc_server_get_radio_channel_stats_callback();
@@ -250,7 +249,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 wifi_hal_error_print("%s:%d %s returned empty neighbor_ap_array.\n", __func__, __LINE__, desc->name);
                 desc->len = sizeof(hal_ipc_processor_desc_t);
                 cleanup_desc_scratch_buf(desc);
-                cleanup_client_data();
+                cleanup_client_data(&client_scratch_buf, client_data_len);
                 free(neighbor_ap_array);
                 return 0;
             }
@@ -259,6 +258,9 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 wifi_hal_dbg_print("%s:%d %s returned too big array. Truncate to %d elements.\n", __func__, __LINE__, desc->name, HAL_IPC_MAX_NEIGHBOR_AP_COUNT);
                 output_array_size = HAL_IPC_MAX_NEIGHBOR_AP_COUNT;
             }
+
+            // free memory allocated for client's input data in calling function
+            cleanup_client_data(&client_scratch_buf, client_data_len);
 
             // will be free'd in calling function on successful send to client or send failure
             // if failure happens in this function - free here
@@ -350,7 +352,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 wifi_hal_error_print("%s:%d %s returned empty assoc_dev_rx_stats_array.\n", __func__, __LINE__, desc->name);
                 free(assoc_dev_rx_stats_array);
                 cleanup_desc_scratch_buf(desc);
-                cleanup_client_data();
+                cleanup_client_data(&client_scratch_buf, client_data_len);
                 desc->len = sizeof(hal_ipc_processor_desc_t);
                 return 0;
             }
@@ -359,6 +361,9 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 wifi_hal_dbg_print("%s:%d %s returned too big array. Truncate to %d elements\n", __func__, __LINE__, desc->name, HAL_IPC_MAX_STATS_ARRAY_NUM);
                 output_array_size = HAL_IPC_MAX_STATS_ARRAY_NUM;
             }
+
+            // free memory allocated for client's input data in calling function
+            cleanup_client_data(&client_scratch_buf, client_data_len);
 
             // will be free'd in calling function on successful send to client or send failure
             // if failure happens in this function - free here
@@ -543,7 +548,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 desc->out.get_ap_assoc_dev_diag_result3.num = 0;
                 cleanup_desc_scratch_buf(desc);
                 free(associated_dev_array);
-                cleanup_client_data();
+                cleanup_client_data(&client_scratch_buf, client_data_len);
                 return 0;
             }
 
@@ -553,6 +558,9 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 cleanup_desc_scratch_buf(desc);
                 goto error_happened;
             }
+
+            // free memory allocated for client's input data in calling function
+            cleanup_client_data(&client_scratch_buf, client_data_len);
 
             desc->out.get_ap_assoc_dev_diag_result3.num = output_array_size;
 
@@ -686,7 +694,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             if (!output_array_size) {
                 wifi_hal_dbg_print("%s:%d %s returned empty assoc_dev_tx_stats_array.\n", __func__, __LINE__, desc->name);
                 cleanup_desc_scratch_buf(desc);
-                cleanup_client_data();
+                cleanup_client_data(&client_scratch_buf, client_data_len);
                 free(assoc_dev_tx_stats_array);
                 desc->len = sizeof(hal_ipc_processor_desc_t);
                 return 0;
@@ -696,6 +704,9 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 wifi_hal_dbg_print("%s:%d %s returned too big array. Truncate to %d elements\n", __func__, __LINE__, desc->name, HAL_IPC_MAX_STATS_ARRAY_NUM);
                 output_array_size = HAL_IPC_MAX_STATS_ARRAY_NUM;
             }
+
+            // free memory allocated for client's input data in calling function
+            cleanup_client_data(&client_scratch_buf, client_data_len);
 
             desc->scratch_buf = malloc(output_array_size*sizeof(wifi_associated_dev_rate_info_tx_stats_t));
             memset(desc->scratch_buf, 0, output_array_size*sizeof(wifi_associated_dev_rate_info_tx_stats_t));
@@ -982,6 +993,8 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
                 free(reports);
                 goto error_happened;
             }
+            // free memory allocated for client's input data in calling function
+            cleanup_client_data(&client_scratch_buf, client_data_len);
             free(reports);
             break;
 
@@ -1053,7 +1066,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
     return 0;
 
 error_happened:
-    cleanup_client_data();
+    cleanup_client_data(&client_scratch_buf, client_data_len);
     return -1;
 }
 
