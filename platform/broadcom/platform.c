@@ -1721,8 +1721,8 @@ static int get_sta_list_handler(struct nl_msg *msg, void *arg)
     struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
     static struct nla_policy sta_policy[RDK_VENDOR_ATTR_MAX + 1] = {
         [RDK_VENDOR_ATTR_MAC] = { .type = NLA_BINARY },
-        [RDK_VENDOR_ATTR_STATION_NUM] = { .type = NLA_U32 },
-        [RDK_VENDOR_ATTR_STATION_LIST] = { .type = NLA_NESTED },
+        [RDK_VENDOR_ATTR_STA_NUM] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_STA_LIST] = { .type = NLA_NESTED },
     };
     sta_list_t *sta_list = arg;
 
@@ -1744,12 +1744,12 @@ static int get_sta_list_handler(struct nl_msg *msg, void *arg)
         return NL_SKIP;
     }
 
-    if (tb_vendor[RDK_VENDOR_ATTR_STATION_NUM] == NULL) {
+    if (tb_vendor[RDK_VENDOR_ATTR_STA_NUM] == NULL) {
         wifi_hal_error_print("%s:%d STA number data is missing\n", __func__, __LINE__);
         return NL_SKIP;
     }
 
-    sta_list->num = nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STATION_NUM]);
+    sta_list->num = nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_NUM]);
     if (sta_list->num == 0) {
         sta_list->macs = NULL;
         return NL_SKIP;
@@ -1757,13 +1757,13 @@ static int get_sta_list_handler(struct nl_msg *msg, void *arg)
 
     sta_list->macs = calloc(sta_list->num, sizeof(mac_address_t));
 
-    if (tb_vendor[RDK_VENDOR_ATTR_STATION_LIST] == NULL) {
+    if (tb_vendor[RDK_VENDOR_ATTR_STA_LIST] == NULL) {
         wifi_hal_error_print("%s:%d STA list data is missing\n", __func__, __LINE__);
         goto error;
     }
 
     i = 0;
-    nla_for_each_nested(nlattr, tb_vendor[RDK_VENDOR_ATTR_STATION_LIST], rem_mac) {
+    nla_for_each_nested(nlattr, tb_vendor[RDK_VENDOR_ATTR_STA_LIST], rem_mac) {
         if (i >= sta_list->num) {
             wifi_hal_error_print("%s:%d STA list overflow\n", __func__, __LINE__);
             goto error;
@@ -1857,12 +1857,16 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
 {
     int i;
     struct nlattr *nlattr;
+    struct nl80211_sta_flag_update *sta_flags;
     struct nlattr *tb[NL80211_ATTR_MAX + 1];
     struct nlattr *tb_vendor[RDK_VENDOR_ATTR_MAX + 1];
-    struct nl80211_sta_flag_update *sta_flags;
+    struct nlattr *tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_MAX + 1];
     struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
-    static struct nla_policy sta_policy[RDK_VENDOR_ATTR_MAX + 1] = {
+    static struct nla_policy vendor_policy[RDK_VENDOR_ATTR_MAX + 1] = {
         [RDK_VENDOR_ATTR_MAC] = { .type = NLA_BINARY, .minlen = ETHER_ADDR_LEN },
+        [RDK_VENDOR_ATTR_STA_INFO] = { .type = NLA_NESTED },
+    };
+    static struct nla_policy sta_info_policy[RDK_VENDOR_ATTR_STA_INFO_MAX + 1] = {
         [RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS] = { .type = NLA_BINARY,
             .minlen = sizeof(struct nl80211_sta_flag_update) },
         [RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST] = { .type = NLA_U32 },
@@ -1909,14 +1913,14 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
 
     nlattr = tb[NL80211_ATTR_VENDOR_DATA];
     if (nla_parse(tb_vendor, RDK_VENDOR_ATTR_MAX, nla_data(nlattr), nla_len(nlattr),
-        sta_policy) < 0) {
+        vendor_policy) < 0) {
         wifi_hal_error_print("%s:%d Failed to parse vendor attribute\n", __func__, __LINE__);
         return NL_SKIP;
     }
 
     for (i = 0; i <= RDK_VENDOR_ATTR_MAX; i++) {
-        if (sta_policy[i].type != 0 && tb_vendor[i] == NULL) {
-            wifi_hal_error_print("%s:%d STA info %d attribute is missing\n", __func__,
+        if (vendor_policy[i].type != 0 && tb_vendor[i] == NULL) {
+            wifi_hal_error_print("%s:%d Vendor attribute %d is missing\n", __func__,
                 __LINE__, i);
             return NL_SKIP;
         }
@@ -1924,55 +1928,69 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
 
     memcpy(stats->cli_MACAddress, nla_data(tb_vendor[RDK_VENDOR_ATTR_MAC]),
         nla_len(tb_vendor[RDK_VENDOR_ATTR_MAC]));
-    sta_flags = nla_data(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS]);
+
+    if (nla_parse_nested(tb_sta_info, RDK_VENDOR_ATTR_STA_INFO_MAX,
+        tb_vendor[RDK_VENDOR_ATTR_STA_INFO], sta_info_policy)) {
+        wifi_hal_error_print("%s:%d Failed to parse sta info attribute\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    for (i = 0; i <= RDK_VENDOR_ATTR_STA_INFO_MAX; i++) {
+        if (sta_info_policy[i].type != 0 && tb_sta_info[i] == NULL) {
+            wifi_hal_error_print("%s:%d sta info attribute %d is missing\n", __func__, __LINE__, i);
+            return NL_SKIP;
+        }
+    }
+
+    sta_flags = nla_data(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS]);
     stats->cli_AuthenticationState = sta_flags->mask & (1 << NL80211_STA_FLAG_AUTHORIZED) &&
         sta_flags->set & (1 << NL80211_STA_FLAG_AUTHORIZED);
     stats->cli_LastDataUplinkRate =
-        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST]);
+        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST]);
     stats->cli_LastDataDownlinkRate =
-        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_BITRATE_LAST]);
-    stats->cli_RSSI = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_AVG]);
+        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_BITRATE_LAST]);
+    stats->cli_RSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_AVG]);
     stats->cli_SignalStrength = stats->cli_RSSI;
-    stats->cli_MinRSSI = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MIN]);
-    stats->cli_MaxRSSI = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MAX]);
+    stats->cli_MinRSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MIN]);
+    stats->cli_MaxRSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MAX]);
     stats->cli_Retransmissions =
-        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES_PERCENT]);
-    stats->cli_Active = nla_get_u8(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_ACTIVE]);
-    standard_to_str(nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_OPER_STANDARD]),
+        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES_PERCENT]);
+    stats->cli_Active = nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_ACTIVE]);
+    standard_to_str(nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_OPER_STANDARD]),
         stats->cli_OperatingStandard, sizeof(stats->cli_OperatingStandard));
-    bw_to_str(nla_get_u8(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_OPER_CHANNEL_BW]),
+    bw_to_str(nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_OPER_CHANNEL_BW]),
         stats->cli_OperatingChannelBandwidth, sizeof(stats->cli_OperatingChannelBandwidth));
-    stats->cli_SNR = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SNR]);
+    stats->cli_SNR = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SNR]);
     stats->cli_DataFramesSentAck =
-        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_ACK]);
+        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_ACK]);
     stats->cli_DataFramesSentNoAck =
-        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_NO_ACK]);
-    stats->cli_BytesSent = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_BYTES64]);
-    stats->cli_BytesReceived = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_BYTES64]);
+        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_NO_ACK]);
+    stats->cli_BytesSent = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_BYTES64]);
+    stats->cli_BytesReceived = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_BYTES64]);
     stats->cli_AuthenticationFailures =
-        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_AUTH_FAILS]);
-    stats->cli_Associations = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_ASSOC_NUM]);
-    stats->cli_PacketsSent = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS64]);
+        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_AUTH_FAILS]);
+    stats->cli_Associations = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_ASSOC_NUM]);
+    stats->cli_PacketsSent = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS64]);
     stats->cli_PacketsReceived =
-        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_PACKETS64]);
+        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_PACKETS64]);
     stats->cli_ErrorsSent =
-        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_ERRORS]);
+        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_ERRORS]);
     stats->cli_RetransCount =
-        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_RETRANSMIT]);
+        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRANSMIT]);
     stats->cli_FailedRetransCount =
-        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_FAILED_RETRIES]);
-    stats->cli_RetryCount =    nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES]);
+        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FAILED_RETRIES]);
+    stats->cli_RetryCount = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES]);
     stats->cli_MultipleRetryCount =
-        nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_MULT_RETRIES]);
+        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_MULT_RETRIES]);
     stats->cli_MaxDownlinkRate =
-        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_RATE_MAX]);
+        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RATE_MAX]);
     stats->cli_MaxUplinkRate =
-        nla_get_u32(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_RATE_MAX]);
+        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RATE_MAX]);
     stats->cli_activeNumSpatialStreams =
-        nla_get_u8(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_SPATIAL_STREAM_NUM]);
-    stats->cli_TxFrames = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES]);
-    stats->cli_RxRetries = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES]);
-    stats->cli_RxErrors = nla_get_u64(tb_vendor[RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS]);
+        nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SPATIAL_STREAM_NUM]);
+    stats->cli_TxFrames = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES]);
+    stats->cli_RxRetries = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES]);
+    stats->cli_RxErrors = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS]);
 
     /* Assume the default packet size for wifi blaster is 1470 */
     if ((stats->cli_BytesSent / 1470) >= stats->cli_PacketsSent) {
@@ -2055,5 +2073,171 @@ exit:
     return ret;
 }
 
-#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT 
+typedef struct {
+    wifi_channelStats_t *arr;
+    int arr_size;
+} channel_stats_arr_t;
 
+static int get_channel_stats_handler(struct nl_msg *msg, void *arg)
+{
+    int i, rem;
+    unsigned int freq;
+    unsigned char channel;
+    struct nlattr *nlattr;
+    struct nlattr *tb[NL80211_ATTR_MAX + 1];
+    struct nlattr *tb_vendor[RDK_VENDOR_ATTR_MAX + 1];
+    struct nlattr *survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_MAX + 1];
+    static struct nla_policy vendor_policy[RDK_VENDOR_ATTR_MAX + 1] = {
+        [RDK_VENDOR_ATTR_SURVEY_INFO] = { .type = NLA_NESTED },
+    };
+    static struct nla_policy survey_policy[RDK_VENDOR_ATTR_SURVEY_INFO_MAX + 1] = {
+        [RDK_VENDOR_ATTR_SURVEY_INFO_FREQUENCY] = { .type = NLA_U32 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_NOISE] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_RADAR_NOISE] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_MAX_RSSI] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_NON_80211_NOISE] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_CHAN_UTIL] = { .type = NLA_U8 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_TIME_ACTIVE] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_TX] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_RX] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_RX_SELF] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_SURVEY_INFO_TIME_EXT_BUSY] = { .type = NLA_U64 },
+    };
+    struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
+    channel_stats_arr_t *stats = (channel_stats_arr_t *)arg;
+
+    if (nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0),
+        NULL) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor data\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (tb[NL80211_ATTR_VENDOR_DATA] == NULL) {
+        wifi_hal_error_print("%s:%d Vendor data is missing\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    nlattr = tb[NL80211_ATTR_VENDOR_DATA];
+    if (nla_parse(tb_vendor, RDK_VENDOR_ATTR_MAX, nla_data(nlattr), nla_len(nlattr),
+        vendor_policy) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor attribute\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (tb_vendor[RDK_VENDOR_ATTR_SURVEY_INFO] == NULL) {
+        wifi_hal_error_print("%s:%d Survey info attribute is missing\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    nla_for_each_nested(nlattr, tb_vendor[RDK_VENDOR_ATTR_SURVEY_INFO], rem) {
+
+        if (nla_parse(survey_info, RDK_VENDOR_ATTR_SURVEY_INFO_MAX, nla_data(nlattr),
+            nla_len(nlattr), survey_policy)) {
+            wifi_hal_error_print("%s:%d: Failed to parse survey info attibutes\n", __func__,
+                __LINE__);
+            return NL_SKIP;
+        }
+
+        for (i = 0; i <= RDK_VENDOR_ATTR_SURVEY_INFO_MAX; i++) {
+            if (survey_policy[i].type != 0 && survey_info[i] == NULL) {
+                wifi_hal_error_print("%s:%d Survey info attribute %d is missing\n", __func__,
+                    __LINE__, i);
+                return NL_SKIP;
+            }
+        }
+
+        freq = nla_get_u32(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_FREQUENCY]);
+        if (ieee80211_freq_to_chan(freq, &channel) == NUM_HOSTAPD_MODES) {
+            wifi_hal_error_print("%s:%d Failed to convert frequency %u to channel\n", __func__,
+                __LINE__, freq);
+            return NL_SKIP;
+        }
+
+        for (i = 0; i < stats->arr_size && stats->arr[i].ch_number != channel; i++);
+        if (i == stats->arr_size) {
+            continue;
+        }
+
+        stats->arr[i].ch_noise =
+            nla_get_s32(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_NOISE]);
+        stats->arr[i].ch_radar_noise =
+            nla_get_s32(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_RADAR_NOISE]);
+        stats->arr[i].ch_max_80211_rssi =
+            nla_get_s32(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_MAX_RSSI]);
+        stats->arr[i].ch_non_80211_noise =
+            nla_get_s32(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_NON_80211_NOISE]);
+        stats->arr[i].ch_utilization =
+            nla_get_u8(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_CHAN_UTIL]);
+        stats->arr[i].ch_utilization_total =
+            nla_get_u64(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_TIME_ACTIVE]);
+        stats->arr[i].ch_utilization_busy =
+            nla_get_u64(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY]);
+        stats->arr[i].ch_utilization_busy_tx =
+            nla_get_u64(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_TX]);
+        stats->arr[i].ch_utilization_busy_rx =
+            nla_get_u64(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_RX]);
+        stats->arr[i].ch_utilization_busy_self =
+            nla_get_u64(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_TIME_BUSY_RX_SELF]);
+        stats->arr[i].ch_utilization_busy_ext =
+            nla_get_u64(survey_info[RDK_VENDOR_ATTR_SURVEY_INFO_TIME_EXT_BUSY]);
+    }
+
+    return NL_SKIP;
+}
+
+static int get_channel_stats(wifi_interface_info_t *interface,
+    wifi_channelStats_t *channel_stats_arr, int channel_stats_arr_size)
+{
+    struct nl_msg *msg;
+    int ret = RETURN_ERR;
+    channel_stats_arr_t stats = { .arr = channel_stats_arr, .arr_size = channel_stats_arr_size };
+
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST,
+        RDK_VENDOR_NL80211_SUBCMD_GET_SURVEY);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d Failed to create NL command\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    ret = nl80211_send_and_recv(msg, get_channel_stats_handler, &stats, NULL, NULL);
+    if (ret) {
+        wifi_hal_error_print("%s:%d Failed to send NL message\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+
+INT wifi_getRadioChannelStats(INT radioIndex, wifi_channelStats_t *input_output_channelStats_array,
+    INT array_size)
+{
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+
+    wifi_hal_dbg_print("%s:%d: Get radio stats for index: %d\n", __func__, __LINE__,
+        radioIndex);
+
+    radio = get_radio_by_rdk_index(radioIndex);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get radio for index: %d\n", __func__, __LINE__,
+            radioIndex);
+        return RETURN_ERR;
+    }
+
+    interface = get_primary_interface(radio);
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get interface for radio index: %d\n", __func__,
+            __LINE__, radioIndex);
+        return RETURN_ERR;
+    }
+    if (get_channel_stats(interface, input_output_channelStats_array, array_size)) {
+        wifi_hal_error_print("%s:%d: Failed to get channel stats for radio index: %d\n", __func__,
+            __LINE__, radioIndex);
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+
+#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT
