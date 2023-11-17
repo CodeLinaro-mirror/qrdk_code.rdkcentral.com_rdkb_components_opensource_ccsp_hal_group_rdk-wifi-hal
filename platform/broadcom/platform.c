@@ -444,6 +444,32 @@ int nvram_get_default_password(char *l_password, int vap_index)
     return 0;
 }
 
+int nvram_get_default_xhs_password(char *l_password, int vap_index)
+{
+    char nvram_name[NVRAM_NAME_SIZE];
+    int len;
+    char *key_passphrase;
+
+    snprintf(nvram_name, sizeof(nvram_name), "xhs_wpa_psk");
+#if defined(WLDM_21_2)
+    key_passphrase = wlcsm_nvram_get(nvram_name);
+#else
+    key_passphrase = nvram_get(nvram_name);
+#endif // defined(WLDM_21_2)
+
+    if (key_passphrase == NULL) {
+        wifi_hal_error_print("%s:%d nvram key_passphrase value is NULL\r\n", __func__, __LINE__);
+        return -1;
+    }
+    len = strlen(key_passphrase);
+    if (len < 8 || len > 63) {
+        wifi_hal_error_print("%s:%d invalid wpa passphrase length [%d], expected length is [8..63]\r\n", __func__, __LINE__, len);
+        return -1;
+    }
+    strcpy(l_password, key_passphrase);
+    return 0;
+}
+
 int platform_get_keypassphrase_default(char *password, int vap_index)
 {
     char value[BUFFER_LENGTH_WIFIDB] = {0};
@@ -466,6 +492,12 @@ int platform_get_keypassphrase_default(char *password, int vap_index)
             pclose(fp);
             return 0;
         }
+    } else if(is_wifi_hal_vap_xhs(vap_index)) {
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+        return nvram_get_default_xhs_password(password, vap_index);
+#else
+        return nvram_get_default_password(password, vap_index);
+#endif
     } else {
         return nvram_get_default_password(password, vap_index);
     }
@@ -514,24 +546,13 @@ int platform_get_ssid_default(char *ssid, int vap_index){
             pclose(fp);
             return 0;
         }
-    }else if(is_wifi_hal_vap_xhs(vap_index)) {
-#if defined(SKYSR300_PORT) || defined(SKYSR213_PORT) || defined(TCHCBRV2_PORT)
-        return nvram_get_current_ssid(ssid, vap_index);
+    } else if(is_wifi_hal_vap_xhs(vap_index)) {
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+        return nvram_get_default_xhs_ssid(ssid, vap_index);
 #else
-        /* XB7 string is 'Default XHS SSID for 2.4GHZ and 5.0GHZ:' */
-        /* XB8 string is 'Default XHS SSID for 2.4GHZ, 5.0GHZ and 6.0GHZ:' */
-        fp = popen("grep \"Default XHS SSID\" /tmp/factory_nvram.data | cut -d ':' -f2 | cut -d ' ' -f2","r");
-
-        if(fp != NULL) {
-            while (fgets(value, sizeof(value), fp) != NULL){
-                strncpy(ssid,value,strlen(value)-1);
-            }
-            pclose(fp);
-            return 0;
-        }
+        return nvram_get_current_ssid(ssid, vap_index);
 #endif
-    }
-    else {
+    } else {
         return nvram_get_current_ssid(ssid, vap_index);
     }
     return -1;
@@ -635,6 +656,32 @@ int nvram_get_current_ssid(char *l_ssid, int vap_index)
     memset(interface_name, 0, sizeof(interface_name));
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
     snprintf(nvram_name, sizeof(nvram_name), "%s_ssid", interface_name);
+#if defined(WLDM_21_2)
+    ssid = wlcsm_nvram_get(nvram_name);
+#else
+    ssid = nvram_get(nvram_name);
+#endif // defined(WLDM_21_2)
+    if (ssid == NULL) {
+        wifi_hal_error_print("%s:%d nvram ssid value is NULL\r\n", __func__, __LINE__);
+        return -1;
+    }
+    len = strlen(ssid);
+    if (len < 0 || len > 63) {
+        wifi_hal_error_print("%s:%d invalid ssid length [%d], expected length is [0..63]\r\n", __func__, __LINE__, len);
+        return -1;
+    }
+    strcpy(l_ssid, ssid);
+    wifi_hal_dbg_print("%s:%d vap[%d] ssid:%s nvram name:%s\r\n", __func__, __LINE__, vap_index, l_ssid, nvram_name);
+    return 0;
+}
+
+int nvram_get_default_xhs_ssid(char *l_ssid, int vap_index)
+{
+    char nvram_name[NVRAM_NAME_SIZE];
+    int len;
+    char *ssid;
+
+    snprintf(nvram_name, sizeof(nvram_name), "xhs_ssid");
 #if defined(WLDM_21_2)
     ssid = wlcsm_nvram_get(nvram_name);
 #else
