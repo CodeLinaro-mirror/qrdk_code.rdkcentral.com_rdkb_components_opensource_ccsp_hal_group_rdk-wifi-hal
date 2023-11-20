@@ -1215,7 +1215,105 @@ int platform_get_radio_phytemperature(wifi_radio_index_t index,
     return RETURN_OK;
 }
 
-#else // _SR213_PRODUCT_REQ_
+#endif // _SR213_PRODUCT_REQ_
+
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+
+static int get_radio_phy_temp_handler(struct nl_msg *msg, void *arg)
+{
+    int t;
+    struct nlattr *nlattr;
+    struct nlattr *tb[NL80211_ATTR_MAX + 1];
+    struct nlattr *tb_vendor[RDK_VENDOR_ATTR_MAX + 1];
+    static struct nla_policy vendor_policy[RDK_VENDOR_ATTR_MAX + 1] = {
+        [RDK_VENDOR_ATTR_WIPHY_TEMP] = { .type = NLA_S32 },
+    };
+    struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
+    unsigned int *temp = (unsigned int *)arg;
+
+    if (nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0),
+        NULL) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor data\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (tb[NL80211_ATTR_VENDOR_DATA] == NULL) {
+        wifi_hal_error_print("%s:%d Vendor data is missing\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    nlattr = tb[NL80211_ATTR_VENDOR_DATA];
+    if (nla_parse(tb_vendor, RDK_VENDOR_ATTR_MAX, nla_data(nlattr), nla_len(nlattr),
+        vendor_policy) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor attribute\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (tb_vendor[RDK_VENDOR_ATTR_WIPHY_TEMP] == NULL) {
+        wifi_hal_error_print("%s:%d wiphy temp attribute is missing\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    t = nla_get_s32(tb_vendor[RDK_VENDOR_ATTR_WIPHY_TEMP]);
+    *temp  = t >= 0 ? t : 0;
+
+    return NL_SKIP;
+}
+
+static int get_radio_phy_temp(wifi_interface_info_t *interface, unsigned int *temp)
+{
+    struct nl_msg *msg;
+    int ret = RETURN_ERR;
+
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST,
+        RDK_VENDOR_NL80211_SUBCMD_GET_WIPHY_TEMP);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d Failed to create NL command\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    ret = nl80211_send_and_recv(msg, get_radio_phy_temp_handler, temp, NULL, NULL);
+    if (ret) {
+        wifi_hal_error_print("%s:%d Failed to send NL message\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+
+int platform_get_radio_phytemperature(wifi_radio_index_t index,
+    wifi_radioTemperature_t *radioPhyTemperature)
+{
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+
+    radio = get_radio_by_phy_index(index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get radio for index: %d\n", __func__, __LINE__,
+            index);
+        return RETURN_ERR;
+    }
+
+    interface = get_primary_interface(radio);
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get interface for radio index: %d\n", __func__,
+            __LINE__, index);
+        return RETURN_ERR;
+    }
+
+    if (get_radio_phy_temp(interface, &radioPhyTemperature->radio_Temperature)) {
+        wifi_hal_error_print("%s:%d: Failed to get phy temperature for radio index: %d\n", __func__,
+            __LINE__, index);
+        return RETURN_ERR;
+    }
+
+    wifi_hal_dbg_print("%s:%d: radio index: %d temperature: %u\n", __func__, __LINE__, index,
+        radioPhyTemperature->radio_Temperature);
+
+    return RETURN_OK;
+}
+
+#elif defined (TCHCBRV2_PORT)
 
 int platform_get_radio_phytemperature(wifi_radio_index_t index,
     wifi_radioTemperature_t *radioPhyTemperature)
@@ -1232,7 +1330,7 @@ int platform_get_radio_phytemperature(wifi_radio_index_t index,
     return RETURN_OK;
 }
 
-#endif // _SR213_PRODUCT_REQ_
+#endif // TCXB7_PORT || TCXB8_PORT
 
 #if defined (ENABLED_EDPD) && defined(_SR213_PRODUCT_REQ_)
 /* EDPD - WLAN Power down control support APIs. */
