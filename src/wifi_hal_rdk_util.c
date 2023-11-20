@@ -376,7 +376,7 @@ int validate_wifi_interface_vap_info_params(wifi_vap_info_t *vap_info, char *msg
         snprintf(msg + strlen(msg), len - strlen(msg), " wps enable: %d", bss_info->wps.enable);
     }
     if (bss_info->wps.enable == true) {
-        if (bss_info->wps.methods <= 0 || bss_info->wps.methods > WIFI_ONBOARDINGMETHODS_EASYCONNECT ||
+        if (bss_info->wps.methods < 0 || bss_info->wps.methods > WIFI_ONBOARDINGMETHODS_EASYCONNECT ||
                 (bss_info->wps.methods &(bss_info->wps.methods - 1)) != 0) {
             ret = RETURN_ERR;
             snprintf(msg + strlen(msg), len - strlen(msg), " wps method: %d", bss_info->wps.methods);
