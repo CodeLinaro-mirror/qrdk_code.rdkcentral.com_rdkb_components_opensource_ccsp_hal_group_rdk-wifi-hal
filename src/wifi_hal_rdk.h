@@ -185,6 +185,26 @@ typedef struct _wifi_EapStats_t{    // Passpoint stats defined rdkb-1317
 #define STATUS_RESPONSE_PENDING 6
 #define STATUS_INVALID_CONNECTOR 7
 
+/*
+ * Number of stations supported defines.
+ * Note, #ifndef is just for defensive code because these identical defines are also present in OneWifi layer as well.
+ */
+#ifndef BSS_MAX_NUM_STA_COMMON
+#define BSS_MAX_NUM_STA_COMMON   75      /**< Max supported stations for all common platforms except following defines... */
+#endif
+
+#ifndef BSS_MAX_NUM_STA_SKY
+#define BSS_MAX_NUM_STA_SKY      64      /**< Max supported stations for SKY HUB specific platforms */
+#endif
+
+#ifndef BSS_MAX_NUM_STA_XB8
+#define BSS_MAX_NUM_STA_XB8      100     /**< Max supported stations for TCHX8 specific platform */
+#endif
+
+#ifndef BSS_MAX_NUM_STATIONS
+#define BSS_MAX_NUM_STATIONS     100     /**< Max supported stations by RDK-B firmware which would varies based on platform */
+#endif
+
 typedef enum
 {
     wifi_dpp_attrib_id_status	= 	0x1000,

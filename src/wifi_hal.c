@@ -101,6 +101,25 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
 
     hal->wifi_prop.numRadios = g_wifi_hal.num_radios;
 
+    /*
+     * RDKB-32778: Determine max number of stations for given platform
+     *
+     * This is one time operation upon system bring-up. Hence, consider this routine as
+     * SET operation as well because as far as RDKB perspective the driver has already
+     * returned HAL capabilities but this routine tweaks HAL caps based on platform and
+     * it's requirements.
+     */
+#ifdef _SKY_HUB_COMMON_PRODUCT_REQ_
+    /* For SKY platforms, set as per _SKY macro defined */
+    hal->wifi_prop.BssMaxStaAllow = BSS_MAX_NUM_STA_SKY;
+#elif TCXB8_PORT
+    /* For TCHXB8 platforms, set as per _XB8 macro defined */
+    hal->wifi_prop.BssMaxStaAllow = BSS_MAX_NUM_STA_XB8;
+#else
+    /* For all other platforms, set as per _COMMON macro defined. */
+    hal->wifi_prop.BssMaxStaAllow = BSS_MAX_NUM_STA_COMMON;
+#endif
+
     for (i = 0; i < hal->wifi_prop.numRadios; i++) {
         radio_band = 0;
         is_band_found = false;
@@ -110,6 +129,7 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
         interface = hash_map_get_first(radio->interface_map);
         while (interface != NULL) {
             vap = &interface->vap_info;
+
             if (is_band_found == false) {
                 if (strstr(vap->vap_name, "2g") != NULL) {
                     is_band_found = true;

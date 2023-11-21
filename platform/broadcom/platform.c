@@ -898,6 +898,12 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
             prepare_param_name(param_name, interface_name, "_bss_maxassoc");
             set_decimal_nvram_param(param_name, map->vap_array[index].u.bss_info.bssMaxSta);
 
+            /*
+             * RDKB-52611:
+             * Call API to populate the 'bssMaxSta' value in driver context (wl) for corresponding VAP index.
+             */
+            wifi_setApMaxAssociatedDevices(map->vap_array[index].vap_index, map->vap_array[index].u.bss_info.bssMaxSta);
+
             if (strlen(map->vap_array[index].repurposed_vap_name) == 0) {
                 prepare_param_name(param_name, interface_name, "_ssid");
                 set_string_nvram_param(param_name, map->vap_array[index].u.bss_info.ssid);
