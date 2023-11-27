@@ -928,21 +928,39 @@ void prepare_to_call_process_csi(unsigned char *data, size_t len)
  *
  *  \return     void
  */
-static void ltq_nl80211_handle_flush_stations(struct hostapd_data *hapd,
+
+int wifi_drv_sync_done(void* priv);
+static void ltq_nl80211_handle_flush_stations(wifi_interface_info_t *interface,
                              const u8 *data, size_t len)
 {
+    struct hostapd_data *hapd = &interface->u.ap.hapd;
+    wifi_radio_info_t *radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+
     wifi_hal_dbg_print("%s:%d: nl80211: Receive LTQ vendor event:Flush Stations\n",  __func__, __LINE__);
+
+    if (data && (len == sizeof(s32))) {
+        wifi_hal_info_print("%s:%d: nl80211: LTQ vendor event: Flush Stations: flush for specific interface index not supported", __func__, __LINE__);
+        return;
+    }
+
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-    drv_event_ltq_flush_stations(hapd, data, len);
+    interface = hash_map_get_first(radio->interface_map);
+    while (interface != NULL) {
+        if (interface->vap_configured)
+            drv_event_ltq_flush_stations(&interface->u.ap.hapd, data, len);
+
+        interface = hash_map_get_next(radio->interface_map, interface);
+    }
+
+    wifi_drv_sync_done(hapd->drv_priv);
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 }
 
 void nl80211_vendor_event_ltq(wifi_interface_info_t *interface, unsigned int subcmd, unsigned char *data, size_t len)
 {
-    struct hostapd_data *hapd = &interface->u.ap.hapd;
     switch (subcmd) {
         case LTQ_NL80211_VENDOR_EVENT_FLUSH_STATIONS:
-            ltq_nl80211_handle_flush_stations(hapd, data, len);
+            ltq_nl80211_handle_flush_stations(interface, data, len);
             break;
         case LTQ_NL80211_VENDOR_EVENT_CSI_STATS:
             prepare_to_call_process_csi(data,len);

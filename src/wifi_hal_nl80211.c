@@ -10649,7 +10649,6 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .send_external_auth_status = wifi_drv_send_external_auth_status,
     .set_4addr_mode = wifi_drv_set_4addr_mode,
 #ifdef CONFIG_VENDOR_COMMANDS
-    .sync_done = wifi_drv_sync_done,
     .get_aid = wifi_drv_get_aid,
     .free_aid = wifi_drv_free_aid,
 #ifdef CONFIG_USE_HOSTAP_BTM_PATCH
