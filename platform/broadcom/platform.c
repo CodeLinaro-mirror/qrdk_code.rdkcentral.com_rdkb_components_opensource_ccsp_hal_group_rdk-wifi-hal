@@ -589,6 +589,7 @@ int platform_wps_event(wifi_wps_event_t data)
 {
     switch(data.event) {
         case WPS_EV_PBC_ACTIVE:
+        case WPS_EV_PIN_ACTIVE:
 #if defined(_SR213_PRODUCT_REQ_) && defined(FEATURE_RDKB_LED_MANAGER)
             // set led to blinking blue
             system("sysevent set led_event rdkb_wps_start");
@@ -602,6 +603,8 @@ int platform_wps_event(wifi_wps_event_t data)
 
         case WPS_EV_SUCCESS:
         case WPS_EV_PBC_TIMEOUT:
+        case WPS_EV_PIN_TIMEOUT:
+        case WPS_EV_PIN_DISABLE:
 #if defined(_SR213_PRODUCT_REQ_) && defined(FEATURE_RDKB_LED_MANAGER)
             system("sysevent set led_event rdkb_wps_stop");
             wifi_hal_dbg_print("%s:%d set wps led color to solid white \r\n", __func__, __LINE__);
