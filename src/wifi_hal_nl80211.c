@@ -1731,13 +1731,18 @@ int get_vap_state(const char *ifname, short *flags)
     int fd, res;
 
     strncpy(ifr.ifr_name, ifname, IFNAMSIZ);
+    wifi_hal_dbg_print("%s:%d interface name = '%s'\n", __func__, __LINE__, ifr.ifr_name);
 
     if ((fd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
         wifi_hal_error_print("%s %d socket error %s\n", __func__, __LINE__, strerror(errno));
         return -1;
     }
 
+    errno = 0;
     res = ioctl(fd, SIOCGIFFLAGS, &ifr);
+    if (res < 0) {
+        wifi_hal_error_print("%s:%d ioctl failed: (%d) %s\n", __func__, __LINE__, res, strerror(errno));
+    }
     close(fd);
 
     *flags = ifr.ifr_flags;
@@ -1762,10 +1767,15 @@ int get_vap_state(const char *ifname, short *flags)
 static
 int ovs_add_br(const char *brname)
 {
-    wifi_hal_dbg_print("%s:%d ovs-vsctl add-br %s  \n", __func__, __LINE__, brname);
-    if (run_prog("/usr/bin/ovs-vsctl", "add-br", brname)) {
+    wifi_hal_dbg_print("%s:%d ovs-vsctl add-br %s\n", __func__, __LINE__, brname);
+    int rc = run_prog("/usr/bin/ovs-vsctl",
+#if !defined(_PLATFORM_RASPBERRYPI_)
+                      "--may-exist",
+#endif
+                      "add-br", brname);
+    if (rc)
         return -1;
-    }
+
     return 0;
 }
 
@@ -1808,8 +1818,13 @@ int ovs_if_get_br(char *brname, const char *ifname)
 static
 int ovs_br_add_if(const char *brname, const char *ifname)
 {
-    wifi_hal_dbg_print("%s:%d ovs-vsctl add-port %s %s\r \n", __func__, __LINE__, brname, ifname);
-    if (run_prog("/usr/bin/ovs-vsctl", "add-port", brname, ifname))
+    wifi_hal_dbg_print("%s:%d ovs-vsctl add-port %s %s\n", __func__, __LINE__, brname, ifname);
+    int rc = run_prog("/usr/bin/ovs-vsctl",
+#if !defined(_PLATFORM_RASPBERRYPI_)
+                      "--may-exist",
+#endif
+                      "add-port", brname, ifname);
+    if (rc)
         return -1;
     return 0;
 }
