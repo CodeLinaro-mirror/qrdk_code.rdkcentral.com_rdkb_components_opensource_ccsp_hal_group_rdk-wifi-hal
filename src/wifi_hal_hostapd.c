@@ -411,6 +411,37 @@ int update_hostap_data(wifi_interface_info_t *interface)
     return RETURN_OK;
 }
 
+static inline bool is_open_sec(wifi_vap_security_t *sec)
+{
+    return sec->mode == wifi_security_mode_none || sec->mode == wifi_security_mode_enhanced_open;
+}
+
+static inline bool is_open_sec_radius_auth(wifi_vap_security_t *sec)
+{
+    ip_addr_t ipaddr = {}, null_ip = {};
+
+    if (!is_open_sec(sec)) {
+        return false;
+    }
+
+#ifdef WIFI_HAL_VERSION_3_PHASE2
+    if (memcmp(&sec->u.radius.ip, &null_ip, sizeof(ip_addr_t)) == 0) {
+        return false;
+    }
+#else
+    if (inet_pton(AF_INET, (const char *)sec->u.radius.ip, &ipaddr.u.IPv4addr) != 1 &&
+        inet_pton(AF_INET6, (const char *)sec->u.radius.ip, &ipaddr.u.IPv6addr) != 1) {
+        return false;
+    }
+
+    if (memcmp(&ipaddr, &null_ip, sizeof(ip_addr_t)) == 0) {
+        return false;
+    }
+#endif
+
+    return true;
+}
+
 int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *conf)
 {
     char test_ip[45];
@@ -463,7 +494,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             break;
         case wifi_security_mode_wpa3_transition:
             conf->wpa_key_mgmt = WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_SAE;
-            conf->auth_algs = WPA_AUTH_ALG_SAE | WPA_AUTH_ALG_SHARED;
+            conf->auth_algs = WPA_AUTH_ALG_SAE | WPA_AUTH_ALG_SHARED | WPA_AUTH_ALG_OPEN;
 #if HOSTAPD_VERSION >= 210 //2.10
             conf->sae_pwe = 0;
 #endif
@@ -537,7 +568,6 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
         case wifi_security_mode_wpa3_personal:
         case wifi_security_mode_wpa3_enterprise:
         case wifi_security_mode_wpa3_transition:
-        case wifi_security_mode_enhanced_open:
             conf->wpa = 2;
             break;
 
@@ -546,6 +576,10 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             conf->wpa = 1;
             break;
 
+        case wifi_security_mode_none:
+        case wifi_security_mode_enhanced_open:
+            conf->wpa = 0;
+            break;
         default:
             break;
     }
@@ -593,7 +627,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
     conf->rdkb_eap_request_timeout = sec->eap_req_timeout;
     conf->rdkb_eap_request_retries = sec->eap_req_retries;
 #endif
-    if ((conf->ieee802_1x || is_wifi_hal_vap_hotspot_from_interfacename(conf->iface))) {
+    if (conf->ieee802_1x || is_open_sec_radius_auth(sec)) {
         conf->disable_pmksa_caching = sec->disable_pmksa_caching;
         if (conf->ieee802_1x && !conf->eap_server && !conf->radius->auth_servers) {
             wifi_hal_error_print("%s:%d:Invalid 802.1x configuration in VAP setting\n", __func__, __LINE__);
@@ -682,7 +716,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
         conf->radius->auth_servers[1].shared_secret_len = strlen(conf->radius->auth_servers[1].shared_secret);
         conf->radius->auth_servers[1].port = sec->u.radius.s_port;
 
-        if (is_wifi_hal_vap_hotspot_from_interfacename(conf->iface)) {
+        if (is_open_sec_radius_auth(sec)) {
             conf->radius_das_port = sec->u.radius.dasport;
             conf->radius_das_shared_secret = sec->u.radius.daskey;
             conf->radius_das_shared_secret_len = strlen( conf->radius_das_shared_secret);
@@ -724,7 +758,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 
         //conf->identity_request_retry_interval = sec->u.radius.identity_req_retry_interval;
         //conf->radius->radius_server_retries = sec->u.radius.server_retries;
-    } else {
+    } else if (!is_open_sec(sec)) {
         // set wpa passphrase security key and indication flag
         strcpy(conf->ssid.wpa_passphrase, sec->u.key.key);
         conf->ssid.wpa_passphrase_set = true;
