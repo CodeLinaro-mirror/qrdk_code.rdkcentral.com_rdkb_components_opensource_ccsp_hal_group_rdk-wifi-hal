@@ -138,7 +138,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             }
 
             if (!memcpy((unsigned char*) &input_output_channelStats_array[0],
-                       (unsigned char*) &desc->scratch_buf,
+                       (unsigned char*) desc->scratch_buf,
                        array_size*sizeof(wifi_channelStats_t))) {
                 wifi_hal_error_print("%s:%d FAIL memcpy %s input_output_channel_stats_array\n", __func__, __LINE__, desc->name);
                 free(input_output_channelStats_array);
@@ -156,7 +156,6 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             }
 
             desc->ret = callback_fn_chan_stats(index, input_output_channelStats_array, &array_size);
-
             if (desc->ret) {
                 wifi_hal_error_print("%s:%d FAIL call to %s returned %d code\n", __func__, __LINE__, desc->name, desc->ret);
                 free(input_output_channelStats_array);
