@@ -580,6 +580,10 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 
     conf->wpa_strict_rekey = sec->strict_rekey;
 
+#if HOSTAPD_VERSION >= 210 //2.10
+    conf->transition_disable = sec->wpa3_transition_disable;
+#endif
+
 #if 0
     //EAP/EAPOL custom timeout and retry values
     conf->rdkb_eapol_key_timeout = sec->eapol_key_timeout;
