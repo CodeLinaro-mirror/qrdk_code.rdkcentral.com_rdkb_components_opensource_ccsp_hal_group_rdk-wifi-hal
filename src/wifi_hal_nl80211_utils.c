@@ -1162,7 +1162,6 @@ wifi_interface_info_t *get_interface_by_vap_index(unsigned int vap_index)
         interface = hash_map_get_first(radio->interface_map);
 
         while (interface != NULL) {
-            wifi_hal_dbg_print("%s:%d:interface vap_index:[%d] vap_index:[%d]\r\n",__func__, __LINE__, interface->vap_info.vap_index, vap_index);
             if (interface->vap_info.vap_index == vap_index) {
                 return interface;
             }
