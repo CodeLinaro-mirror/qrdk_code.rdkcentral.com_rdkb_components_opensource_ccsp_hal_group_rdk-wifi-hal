@@ -1649,6 +1649,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
 #if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT))
     int phy_rate = 60;
 #endif
+#ifdef CMXB7_PORT
+    int snr = 0;
+#endif
 
     gnlh = nlmsg_data(nlmsg_hdr(msg));
     nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
@@ -1709,6 +1712,11 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
 #if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT))
     if (tb[NL80211_ATTR_RX_PHY_RATE_INFO]) {
         phy_rate = nla_get_u32(tb[NL80211_ATTR_RX_PHY_RATE_INFO]);
+    }
+#endif
+#ifdef CMXB7_PORT
+    if (tb[NL80211_ATTR_RX_SNR_DB]) {
+        snr = (int)nla_get_u32(tb[NL80211_ATTR_RX_SNR_DB]);
     }
 #endif
     if (memcmp(mgmt->da, interface->mac, sizeof(mac_address_t)) == 0) {
@@ -1924,6 +1932,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         os_memset(&event, 0, sizeof(event));
         event.rx_mgmt.frame = (unsigned char *)mgmt;
         event.rx_mgmt.frame_len = len;
+#ifdef CMXB7_PORT
+        event.rx_mgmt.snr_db = snr;
+#endif
         pthread_mutex_lock(&g_wifi_hal.hapd_lock);
         wpa_supplicant_event(&interface->u.ap.hapd, EVENT_RX_MGMT, &event);
         pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
