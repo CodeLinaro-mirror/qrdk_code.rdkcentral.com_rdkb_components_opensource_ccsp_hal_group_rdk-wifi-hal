@@ -615,6 +615,13 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
         return;
     }
 
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    if ((wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED) && (interface->u.ap.hapd.iconf != NULL)) {
+        if (interface->u.ap.hapd.iconf->channel != channel) {
+            interface->u.ap.hapd.iconf->channel = channel;
+        }
+    }
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 
     switch (bw) {
     case NL80211_CHAN_WIDTH_20:
