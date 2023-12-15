@@ -4390,6 +4390,23 @@ void wifi_hal_nl80211_wps_pbc(unsigned int ap_index)
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 }
 
+void wifi_hal_nl80211_wps_cancel(unsigned int ap_index)
+{
+    union wpa_event_data event = {0};
+    const wifi_interface_info_t *interface = get_interface_by_vap_index(ap_index);
+
+    wifi_hal_dbg_print("%s:%d: WPS cancel for ap=%d\n", __func__, __LINE__, ap_index);
+
+    if (interface->u.ap.conf.wps_state == 0) {
+        wifi_hal_error_print("%s:%d: WPS is not enabled for interface %s\n", __func__, __LINE__, interface->name);
+        return;
+    }
+
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    wpa_supplicant_event(&interface->u.ap.hapd, EVENT_WPS_CANCEL, &event);
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+}
+
 int wifi_hal_nl80211_wps_pin(unsigned int ap_index, char *wps_pin)
 {
     int ret;

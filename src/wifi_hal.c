@@ -173,6 +173,15 @@ INT wifi_hal_setApWpsButtonPush(INT ap_index)
     return 0;
 }
 
+INT wifi_hal_setApWpsCancel(INT ap_index)
+{
+    wifi_hal_info_print("%s:%d: WPS Cancel session for radio index %d\n", __func__, __LINE__, ap_index);
+
+    wifi_hal_nl80211_wps_cancel(ap_index);
+
+    return 0;
+}
+
 INT wifi_hal_setApWpsPin(INT ap_index, char *wps_pin)
 {
     if (wps_pin == NULL) {

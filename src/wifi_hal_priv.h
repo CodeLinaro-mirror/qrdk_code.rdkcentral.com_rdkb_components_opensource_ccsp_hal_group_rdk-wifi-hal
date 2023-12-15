@@ -642,6 +642,7 @@ INT wifi_hal_disconnect(INT ap_index);
 INT wifi_hal_getRadioVapInfoMap(wifi_radio_index_t index, wifi_vap_info_map_t *map);
 INT wifi_hal_setApWpsButtonPush(INT apIndex);
 INT wifi_hal_setApWpsPin(INT ap_index, char *wps_pin);
+INT wifi_hal_setApWpsCancel(INT ap_index);
 INT wifi_hal_sendDataFrame(int vap_id, unsigned char *dmac, unsigned char *data_buff, int data_len, BOOL insert_llc, int protocal, int priority);
 #ifdef WIFI_HAL_VERSION_3_PHASE2
 INT wifi_hal_addApAclDevice(INT apIndex, mac_address_t DeviceMacAddress);
@@ -695,6 +696,7 @@ int convert_string_mcs_to_int(char *string_mcs);
 int init_nl80211();
 void wifi_hal_nl80211_wps_pbc(unsigned int ap_index);
 int wifi_hal_nl80211_wps_pin(unsigned int ap_index, char *wps_pin);
+void wifi_hal_nl80211_wps_cancel(unsigned int ap_index);
 int     update_channel_flags();
 int     handle_public_action_frame(INT ap_index, mac_address_t sta_mac, wifi_publicActionFrameHdr_t *ppublic_hdr, UINT len);
 int     nl80211_create_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap, wifi_interface_info_t **interface);
