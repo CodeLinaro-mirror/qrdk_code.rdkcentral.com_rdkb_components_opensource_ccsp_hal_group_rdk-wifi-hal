@@ -1163,4 +1163,8 @@ INT wifi_setLayer2TrafficInspectionFiltering(INT apIndex, BOOL enabled)
 {
     return RETURN_ERR;
 }
+int platform_set_neighbor_report(uint index, uint add, mac_address_t mac)
+{
+    return 0;
+}
 #endif // HAL_IPC

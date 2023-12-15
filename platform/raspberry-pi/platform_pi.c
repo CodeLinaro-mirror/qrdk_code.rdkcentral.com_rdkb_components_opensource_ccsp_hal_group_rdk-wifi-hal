@@ -169,3 +169,9 @@ int platform_get_vendor_oui(char *vendor_oui, int vendor_oui_len)
 {
     return -1;
 }
+
+int platform_set_neighbor_report(uint index, uint add, mac_address_t mac)
+{
+    return 0;
+}
+

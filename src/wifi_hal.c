@@ -1868,3 +1868,13 @@ void wifi_hal_disassoc(int vap_index, int status, uint8_t *mac)
 
     wifi_drv_sta_disassoc(interface, own_addr, mac, status);
 }
+
+void wifi_hal_set_neighbor_report(uint apIndex,uint add,mac_address_t mac)
+{
+    platform_set_neighbor_report_t platform_set_neighbor_report_fn;
+    if ((platform_set_neighbor_report_fn = get_platform_set_neighbor_report_fn()) != NULL) {
+        wifi_hal_info_print("%s:%d: platform set_neighbor_repor\n", __func__, __LINE__);
+        platform_set_neighbor_report_fn(apIndex,add,mac);
+    }
+
+}

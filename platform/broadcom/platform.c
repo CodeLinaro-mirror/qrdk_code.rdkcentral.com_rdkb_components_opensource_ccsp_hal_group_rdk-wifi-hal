@@ -1440,6 +1440,15 @@ int platform_set_txpower(void* priv, uint txpower)
     return 0;
 }
 
+int platform_set_neighbor_report(uint index, uint add, mac_address_t mac)
+{
+    wifi_hal_info_print("%s:%d Enter %d\n", __func__, __LINE__,index);
+    wifi_NeighborReport_t nbr_report;
+    memcpy(nbr_report.bssid,mac,sizeof(mac_address_t));
+    wifi_setNeighborReports(index,add, &nbr_report);
+
+    return 0;
+}
 #if defined (_SR213_PRODUCT_REQ_)
 #define SKY_VENDOR_OUI "DD0480721502"
 int platform_get_vendor_oui(char *vendor_oui, int vendor_oui_len)
