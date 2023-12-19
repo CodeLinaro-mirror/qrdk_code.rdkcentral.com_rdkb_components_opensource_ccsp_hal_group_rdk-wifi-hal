@@ -440,7 +440,7 @@ int nvram_get_default_password(char *l_password, int vap_index)
         wifi_hal_error_print("%s:%d invalid wpa passphrase length [%d], expected length is [8..63]\r\n", __func__, __LINE__, len);
         return -1;
     }
-    strcpy(l_password, key_passphrase);
+    strncpy(l_password, key_passphrase, (len + 1));
     return 0;
 }
 
@@ -466,7 +466,7 @@ int nvram_get_default_xhs_password(char *l_password, int vap_index)
         wifi_hal_error_print("%s:%d invalid wpa passphrase length [%d], expected length is [8..63]\r\n", __func__, __LINE__, len);
         return -1;
     }
-    strcpy(l_password, key_passphrase);
+    strncpy(l_password, key_passphrase, (len + 1));
     return 0;
 }
 
@@ -519,7 +519,7 @@ int platform_get_radius_key_default(char *radius_key)
         return -1;
     }
     else {
-        strcpy(radius_key,key);
+        strncpy(radius_key, key, (strlen(key) + 1));
     }
     return 0;
 }
@@ -670,7 +670,7 @@ int nvram_get_current_ssid(char *l_ssid, int vap_index)
         wifi_hal_error_print("%s:%d invalid ssid length [%d], expected length is [0..63]\r\n", __func__, __LINE__, len);
         return -1;
     }
-    strcpy(l_ssid, ssid);
+    strncpy(l_ssid, ssid, (len + 1));
     wifi_hal_dbg_print("%s:%d vap[%d] ssid:%s nvram name:%s\r\n", __func__, __LINE__, vap_index, l_ssid, nvram_name);
     return 0;
 }
@@ -696,7 +696,7 @@ int nvram_get_default_xhs_ssid(char *l_ssid, int vap_index)
         wifi_hal_error_print("%s:%d invalid ssid length [%d], expected length is [0..63]\r\n", __func__, __LINE__, len);
         return -1;
     }
-    strcpy(l_ssid, ssid);
+    strncpy(l_ssid, ssid, (len + 1));
     wifi_hal_dbg_print("%s:%d vap[%d] ssid:%s nvram name:%s\r\n", __func__, __LINE__, vap_index, l_ssid, nvram_name);
     return 0;
 }
