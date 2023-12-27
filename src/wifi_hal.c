@@ -1225,7 +1225,13 @@ INT wifi_hal_addApAclDevice(INT apIndex, mac_address_t DeviceMacAddress)
 
     if (interface->acl_map == NULL) {
         wifi_hal_info_print("%s:%d: ACL map is NULL for ap index %d\n", __func__, __LINE__, apIndex);
-        return RETURN_ERR;
+#ifdef CMXB7_PORT
+        interface->acl_map = hash_map_create();
+        if (interface->acl_map == NULL) {
+            wifi_hal_info_print("%s:%d: ACL map create failure for ap index %d\n", __func__, __LINE__, apIndex);
+            return RETURN_ERR;
+        }
+#endif
     }
 
     acl_map = hash_map_get(interface->acl_map, key);
@@ -1243,7 +1249,8 @@ INT wifi_hal_addApAclDevice(INT apIndex, mac_address_t DeviceMacAddress)
     hash_map_put(interface->acl_map, strdup(key), acl_map);
 
     if (nl80211_set_acl(interface) != 0) {
-        return -1;
+        wifi_hal_error_print("%s:%d: MAC %s nl80211_set_acl failure for ap_index:%d\n", __func__, __LINE__, key, apIndex);
+        return RETURN_ERR;
     }
 
     return 0;
@@ -1270,8 +1277,14 @@ INT wifi_hal_addApAclDevice(INT apIndex, CHAR *DeviceMacAddress)
     }
 
     if (interface->acl_map == NULL) {
-        wifi_hal_dbg_print("%s:%d: ACL map is NULL for ap index %d\n", __func__, __LINE__, apIndex);
-        return RETURN_ERR;
+        wifi_hal_info_print("%s:%d: ACL map is NULL for ap index %d\n", __func__, __LINE__, apIndex);
+#ifdef CMXB7_PORT
+        interface->acl_map = hash_map_create();
+        if (interface->acl_map == NULL) {
+            wifi_hal_info_print("%s:%d: ACL map create failure for ap index %d\n", __func__, __LINE__, apIndex);
+            return RETURN_ERR;
+        }
+#endif
     }
 
     acl_map = hash_map_get(interface->acl_map, DeviceMacAddress);
@@ -1289,7 +1302,8 @@ INT wifi_hal_addApAclDevice(INT apIndex, CHAR *DeviceMacAddress)
     hash_map_put(interface->acl_map, strdup(DeviceMacAddress), acl_map);
 
     if (nl80211_set_acl(interface) != 0) {
-        return -1;
+        wifi_hal_error_print("%s:%d: MAC %s nl80211_set_acl failure for ap_index:%d\n", __func__, __LINE__, DeviceMacAddress, apIndex);
+        return RETURN_ERR;
     }
 
     return 0;
