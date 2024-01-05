@@ -253,124 +253,123 @@ void callback_anqp_gas_init_frame_received(int ap_index, mac_address_t sta, unsi
     unsigned short *query_list_id;
     unsigned char *buff, *query_list_hs_id;
 
-    buff = attrib;
-
-    while (buff < (attrib+len))
-    {
-        anqp_info = (wifi_anqp_element_format_t *)buff;
-
-        if (anqp_info->info_id == wifi_anqp_element_name_vendor_specific)
-        {
-            anqp_hs_2_info = (wifi_hs_2_anqp_element_format_t *)buff;
-
-            if (memcmp(anqp_hs_2_info->oi, wfa_oui, sizeof(wfa_oui)) != 0)
-            {
-                wifi_anqp_dbg_print(1, "%s:%d: Invalid HS2.0  Query; Break\n", __func__,__LINE__);
-                break;
-            }
-
-            anqp_hs_2_queries_len = anqp_hs_2_info->len - 6;//wifi_oui(3) + Type(1) + SubType(1) + Reserved (1) 
-            query_list_hs_id = anqp_hs_2_info->payload;
-
-            while (anqp_hs_2_queries_len)
-            {
-
-                tmp = (wifi_anqp_node_t *)malloc(sizeof(wifi_anqp_node_t));
-                memset((unsigned char *)tmp, 0, sizeof(wifi_anqp_node_t));
-
-                elem = (wifi_anqp_elem_t *)malloc(sizeof(wifi_anqp_elem_t));
-                memset((unsigned char *)elem, 0, sizeof(wifi_anqp_elem_t));
-
-                elem->type = wifi_anqp_id_type_hs;
-                elem->u.anqp_hs_id = *query_list_hs_id;
-
-                tmp->value = elem;
-                tmp->next = NULL;
-
-                if (first == true)
-                {
-                    head = tmp;
-                    first = false;
-                    prev = head;
-                }
-                else
-                {
-                    prev->next = tmp;
-                    prev = tmp;
-                }
-                anqp_hs_2_queries_len -= sizeof(unsigned char);
-                query_list_hs_id++;
-            }
-
-            buff = query_list_hs_id;
-        }
-        else if (anqp_info->info_id == wifi_anqp_element_name_query_list)
-        {
-            anqp_queries_len = anqp_info->len;
-
-            query_list_id = (unsigned short *)anqp_info->info;
-
-            while (anqp_queries_len > 0)
-            {
-                tmp = (wifi_anqp_node_t *)malloc(sizeof(wifi_anqp_node_t));
-                memset((unsigned char *)tmp, 0, sizeof(wifi_anqp_node_t));
-
-                elem = (wifi_anqp_elem_t *)malloc(sizeof(wifi_anqp_elem_t));
-                memset((unsigned char *)elem, 0, sizeof(wifi_anqp_elem_t));
-
-                elem->type = wifi_anqp_id_type_anqp;
-                elem->u.anqp_elem_id = *query_list_id;
-
-                tmp->value = elem;
-                tmp->next = NULL;
-
-                if (first == true)
-                {
-                    head = tmp;
-                    first = false;
-                    prev = head;
-                }
-                else
-                {
-                    prev->next = tmp;
-                    prev = tmp;
-                }
-
-                anqp_queries_len -= sizeof(unsigned short);
-                query_list_id++;
-            }
-
-            buff = (unsigned char *)query_list_id;
-        }
-        else 
-        {
-            wifi_anqp_dbg_print(1, "%s:%d: Invalid Query; Break\n", __func__,__LINE__);
-            break;
-        }
-    }
-
-    if(head == NULL)
-    {
-        wifi_anqp_dbg_print(1, "%s:%d: Invalid Query List; Return\n", __func__,__LINE__);
-        return;
-    }
-  
-    wifi_anqp_dbg_print(1, "%s:%d: callback_anqp_gas_init_frame_received on AP: %d \n", __func__,__LINE__,ap_index +1);
-    wifi_anqp_dbg_print(1, "STA:%s\n",macStr);
-
     callbacks = get_device_callbacks();
 
-    if (callbacks) {
-        if (callbacks->anqp_req_callback)
+    if(callbacks && callbacks->anqp_req_callback)
+    {
+        buff = attrib;
+
+        while (buff < (attrib+len))
         {
-            callbacks->anqp_req_callback(ap_index, sta, token, head);
+            anqp_info = (wifi_anqp_element_format_t *)buff;
+
+            if (anqp_info->info_id == wifi_anqp_element_name_vendor_specific)
+            {
+                anqp_hs_2_info = (wifi_hs_2_anqp_element_format_t *)buff;
+
+                if (memcmp(anqp_hs_2_info->oi, wfa_oui, sizeof(wfa_oui)) != 0)
+                {
+                    wifi_anqp_dbg_print(1, "%s:%d: Invalid HS2.0  Query; Break\n", __func__,__LINE__);
+                    break;
+                }
+
+                anqp_hs_2_queries_len = anqp_hs_2_info->len - 6;//wifi_oui(3) + Type(1) + SubType(1) + Reserved (1) 
+                query_list_hs_id = anqp_hs_2_info->payload;
+
+                while (anqp_hs_2_queries_len)
+                {
+
+                    tmp = (wifi_anqp_node_t *)malloc(sizeof(wifi_anqp_node_t));
+                    memset((unsigned char *)tmp, 0, sizeof(wifi_anqp_node_t));
+
+                    elem = (wifi_anqp_elem_t *)malloc(sizeof(wifi_anqp_elem_t));
+                    memset((unsigned char *)elem, 0, sizeof(wifi_anqp_elem_t));
+
+                    elem->type = wifi_anqp_id_type_hs;
+                    elem->u.anqp_hs_id = *query_list_hs_id;
+
+                    tmp->value = elem;
+                    tmp->next = NULL;
+
+                    if (first == true)
+                    {
+                        head = tmp;
+                        first = false;
+                        prev = head;
+                    }
+                    else
+                    {
+                        prev->next = tmp;
+                        prev = tmp;
+                    }
+                    anqp_hs_2_queries_len -= sizeof(unsigned char);
+                    query_list_hs_id++;
+                }
+
+                buff = query_list_hs_id;
+            }
+            else if (anqp_info->info_id == wifi_anqp_element_name_query_list)
+            {
+                anqp_queries_len = anqp_info->len;
+
+                query_list_id = (unsigned short *)anqp_info->info;
+
+                while (anqp_queries_len > 0)
+                {
+                    tmp = (wifi_anqp_node_t *)malloc(sizeof(wifi_anqp_node_t));
+                    memset((unsigned char *)tmp, 0, sizeof(wifi_anqp_node_t));
+
+                    elem = (wifi_anqp_elem_t *)malloc(sizeof(wifi_anqp_elem_t));
+                    memset((unsigned char *)elem, 0, sizeof(wifi_anqp_elem_t));
+
+                    elem->type = wifi_anqp_id_type_anqp;
+                    elem->u.anqp_elem_id = *query_list_id;
+
+                    tmp->value = elem;
+                    tmp->next = NULL;
+
+                    if (first == true)
+                    {
+                        head = tmp;
+                        first = false;
+                        prev = head;
+                    }
+                    else
+                    {
+                        prev->next = tmp;
+                        prev = tmp;
+                    }
+
+                    anqp_queries_len -= sizeof(unsigned short);
+                    query_list_id++;
+                }
+
+                buff = (unsigned char *)query_list_id;
+            }
+            else 
+            {
+                wifi_anqp_dbg_print(1, "%s:%d: Invalid Query; Break\n", __func__,__LINE__);
+                break;
+            }
         }
-        else{
-            wifi_anqp_dbg_print(1, "%s:%d: callback_anqp_gas_init_frame_received. anqp_req_callback is NULL \n", __func__,__LINE__);
+
+        if(head == NULL)
+        {
+            wifi_anqp_dbg_print(1, "%s:%d: Invalid Query List; Return\n", __func__,__LINE__);
+            return;
         }
+    
+        wifi_anqp_dbg_print(1, "%s:%d: callback_anqp_gas_init_frame_received on AP: %d \n", __func__,__LINE__,ap_index +1);
+        wifi_anqp_dbg_print(1, "STA:%s\n",macStr);
+
+        callbacks->anqp_req_callback(ap_index, sta, token, head);
     }
-    else{
-        wifi_anqp_dbg_print(1, "%s:%d: get_device_callbacks returned NULL \n", __func__,__LINE__);
+    else
+    {
+        wifi_anqp_dbg_print(
+            1, "%s:%d: get_device_callbacks: %d, anqp_req_callback: %d \n",
+            __func__, __LINE__, !!callbacks,
+            (callbacks ? !!callbacks->anqp_req_callback : 0));
     }
 }
 
