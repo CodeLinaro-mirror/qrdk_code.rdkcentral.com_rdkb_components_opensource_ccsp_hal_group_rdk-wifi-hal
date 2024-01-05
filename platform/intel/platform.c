@@ -954,7 +954,41 @@ int platform_get_acl_num(int vap_index, uint *acl_count)
 
 int platform_get_radius_key_default(char *radius_key)
 {
-    return -1;
+    char key[MAX_KEYPASSPHRASE_LEN] = {0};
+    FILE *fp = NULL;
+
+    //Default passphrase for LnF vaps
+    wifi_hal_dbg_print("platform_get_radius_key_default - lnf radius\n");
+    fp = popen ("/lib/rdk/lnfScript.sh get_default_lnf_radius_auth", "r");
+    if(fp != NULL)
+    {
+        if (fgets (key, sizeof (key), fp) == NULL)
+        {
+            wifi_hal_dbg_print("platform_get_radius_key_default: failed to get default LNF passphrase\n");
+            pclose(fp);
+            return -1;
+        }
+        if(key[0] != '\0')
+        {
+            if( key[strlen(key) - 1] == '\n')
+            {
+                key[strlen(key) - 1] = '\0';
+            }
+
+            strncpy(radius_key, key, strlen(key));
+            wifi_hal_dbg_print("platform_get_radius_key_default - LNF done.\n");
+            pclose(fp);
+            memset(key,0,sizeof(key));
+            return 0;
+        }
+        else
+        {
+            wifi_hal_dbg_print("platform_get_radius_key_default - Key NULL\n");
+            pclose(fp);
+            return -1;
+        }
+    }
+    return 0;
 }
 
 int platform_update_radio_presence(void)
