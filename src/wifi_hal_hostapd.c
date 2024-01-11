@@ -568,6 +568,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
         case wifi_security_mode_wpa3_personal:
         case wifi_security_mode_wpa3_enterprise:
         case wifi_security_mode_wpa3_transition:
+        case wifi_security_mode_enhanced_open:
             conf->wpa = 2;
             break;
 
@@ -577,9 +578,9 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             break;
 
         case wifi_security_mode_none:
-        case wifi_security_mode_enhanced_open:
             conf->wpa = 0;
             break;
+
         default:
             break;
     }
