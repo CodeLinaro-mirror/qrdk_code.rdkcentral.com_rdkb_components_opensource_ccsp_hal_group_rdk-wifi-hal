@@ -521,14 +521,15 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
     switch (conf->ieee80211w) {
         case MGMT_FRAME_PROTECTION_REQUIRED:
             conf->wpa_key_mgmt &= ~(WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_IEEE8021X);
+            if (sec->mode == wifi_security_mode_wpa3_transition) {
+                conf->wpa_key_mgmt |= WPA_KEY_MGMT_PSK_SHA256;
+            }
             /* FALLTHROUGH */
         case MGMT_FRAME_PROTECTION_OPTIONAL:
             switch (sec->mode) {
                 case wifi_security_mode_wpa_personal:
                 case wifi_security_mode_wpa2_personal:
                 case wifi_security_mode_wpa_wpa2_personal:
-                /* According to WPA3_Specification_v3.0 section 2.3. */
-                case wifi_security_mode_wpa3_transition:
                     conf->wpa_key_mgmt |= WPA_KEY_MGMT_PSK_SHA256;
                     break;
                 case wifi_security_mode_wpa_enterprise:
@@ -548,7 +549,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             break;
     }
 #endif
-    
+
     wifi_hal_dbg_print("%s:%d: security:%d mfp:%d wpa_key_mgmt:%d 11w:%d\n",
                        __func__, __LINE__, sec->mode, sec->mfp, conf->wpa_key_mgmt, conf->ieee80211w);
   
