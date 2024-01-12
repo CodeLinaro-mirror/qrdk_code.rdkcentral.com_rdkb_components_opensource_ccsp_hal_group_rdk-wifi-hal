@@ -1097,6 +1097,11 @@ int platform_pre_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
     return 0;
 }
 
+int wifi_setQamPlus(int radioIndex)
+{
+    return 0;
+}
+
 int platform_flags_init(int *flags)
 {
     return 0;

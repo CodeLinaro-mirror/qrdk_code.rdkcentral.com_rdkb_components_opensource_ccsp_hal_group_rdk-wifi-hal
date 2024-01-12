@@ -180,3 +180,8 @@ int platform_get_radio_phytemperature(wifi_radio_index_t index,
 {
     return 0;
 }
+
+int wifi_setQamPlus(int radioIndex)
+{
+    return 0;
+}

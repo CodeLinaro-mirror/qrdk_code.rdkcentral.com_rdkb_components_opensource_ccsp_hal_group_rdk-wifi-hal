@@ -883,6 +883,36 @@ int platform_flags_init(int *flags)
     return 0;
 }
 
+int wifi_setQamPlus(int radioIndex)
+{
+    wifi_radio_info_t *radio;
+    radio = get_radio_by_rdk_index(radioIndex);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d:Could not find radio index:%d\n", __func__, __LINE__, radioIndex);
+        return RETURN_ERR;
+    }
+    wifi_interface_info_t *interface = NULL;
+    interface = get_primary_interface(radio);
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d:error couldn't find primary interface for radio index:%d \n", __func__, __LINE__, radioIndex);
+        return RETURN_ERR;
+    }
+    int res = 0;
+    int sQAMplus = 0;
+#if HOSTAPD_VERSION >= 210 //2.10
+    res = wifi_drv_vendor_cmd(interface, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_SET_QAMPLUS_MODE,
+                                (u8*)&sQAMplus, sizeof(sQAMplus), NESTED_ATTR_NOT_USED, NULL);
+#else
+    res = wifi_drv_vendor_cmd(interface, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_SET_QAMPLUS_MODE,
+                               (u8*)&sQAMplus, sizeof(sQAMplus), NULL);
+#endif
+    if (res) {
+        wifi_hal_dbg_print("%s:%d: nl80211: sending _QAMPLUS_MODE failed: %i "
+            "(%s)\n",  __func__, __LINE__, res, strerror(res));
+    }
+    return res;
+}
+
 int platform_get_aid(void* priv, u16* aid, const u8* addr)
 {
     int res = -1;

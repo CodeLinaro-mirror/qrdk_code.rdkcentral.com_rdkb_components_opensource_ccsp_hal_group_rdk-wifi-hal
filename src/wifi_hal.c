@@ -435,6 +435,11 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         wifi_hal_error_print("%s:%d: Error updating dev:%d no vprimary interface exist\n", __func__, __LINE__, radio->index);
         return RETURN_ERR;
     }
+
+    if (wifi_setQamPlus(index) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: radio index:%d failed to set QAMplus \n", __func__,__LINE__,index);
+    }
+
     memcpy((unsigned char *)&old_operationParam, (unsigned char *)&radio->oper_param, sizeof(wifi_radio_operationParam_t));
 
     nl80211_interface_enable(primary_interface->name, operationParam->enable);

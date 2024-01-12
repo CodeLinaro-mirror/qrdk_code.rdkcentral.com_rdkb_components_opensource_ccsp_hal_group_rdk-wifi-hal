@@ -841,6 +841,7 @@ int wifi_drv_getApAclDeviceNum(int vap_index, uint *acl_count);
 int platform_get_acl_num(int vap_index, uint *acl_hal_count);
 
 int get_total_num_of_vaps(void);
+int wifi_setQamPlus(int radioIndex);
 #ifdef __cplusplus
 }
 #endif
