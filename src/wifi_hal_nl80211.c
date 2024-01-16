@@ -714,7 +714,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
     wifi_frame_t mgmt_frame;
     int sig_dbm = -100;
     bool forward_frame = true;
-#if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(TCHCBRV2_PORT))
+#if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(TCHCBRV2_PORT))
     int phy_rate = 60;
 #endif
 
@@ -774,7 +774,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
     if (tb[NL80211_ATTR_RX_SIGNAL_DBM]) {
         sig_dbm = nla_get_u32(tb[NL80211_ATTR_RX_SIGNAL_DBM]);
     }
-#if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(TCHCBRV2_PORT))
+#if  (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(TCHCBRV2_PORT))
     if (tb[NL80211_ATTR_RX_PHY_RATE_INFO]) {
         phy_rate = nla_get_u32(tb[NL80211_ATTR_RX_PHY_RATE_INFO]);
     }
@@ -1001,7 +1001,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
 #ifdef WIFI_HAL_VERSION_3_PHASE2
         callbacks->mgmt_frame_rx_callback(vap->vap_index, &mgmt_frame);
 #else
-#if defined(RDK_ONEWIFI) && (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(TCHCBRV2_PORT))
+#if defined(RDK_ONEWIFI) && (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(TCHCBRV2_PORT))
         callbacks->mgmt_frame_rx_callback(vap->vap_index, sta, (unsigned char *)mgmt, len, mgmt_type, dir, sig_dbm, phy_rate);
 #else
         callbacks->mgmt_frame_rx_callback(vap->vap_index, sta, (unsigned char *)mgmt, len, mgmt_type, dir);
@@ -7042,13 +7042,18 @@ int wifi_drv_switch_channel(void *priv, struct csa_settings *settings)
         }
 
         if (settings->beacon_csa.tail[csa_c_off_bcn] != settings->cs_count) {
+#ifdef _64BIT_ARCH_SUPPORT_
+            wifi_hal_error_print("%s:%d: beacon_csa.tail[csa_c_off_bcn]=%ld settings->cs_count=%d\n",
+                __func__, __LINE__, settings->beacon_csa.tail[csa_c_off_bcn], settings->cs_count);
+#else
             wifi_hal_error_print("%s:%d: beacon_csa.tail[csa_c_off_bcn]=%d settings->cs_count=%d\n",
                 __func__, __LINE__, settings->beacon_csa.tail[csa_c_off_bcn], settings->cs_count);
+#endif
             return -1;
         }
 
         if (settings->beacon_csa.probe_resp) {
-            if (settings->beacon_csa.probe_resp_len <= csa_c_off_presp) {
+            if (settings->beacon_csa.probe_resp_len <= csa_c_off_presp) {             
                 wifi_hal_error_print("%s:%d: beacon_csa.probe_resp_len=%zu csa_c_off_presp=%d\n",
                     __func__, __LINE__, settings->beacon_csa.probe_resp_len, csa_c_off_presp);
                 return -1;
@@ -10400,7 +10405,7 @@ int     wifi_drv_set_key(const char *ifname, void *priv, enum wpa_alg alg,
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_SET_KEY);
 
     nla_put_u8(msg, NL80211_ATTR_KEY_IDX, params->key_idx);
-#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined (TCHCBRV2_PORT) || defined(_PLATFORM_RASPBERRYPI_)
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined (TCHCBRV2_PORT) || defined(_PLATFORM_RASPBERRYPI_)
     // NL80211_KEY_DEFAULT_BEACON enum is not defined in broadcom nl80211.h header
     nla_put_flag(msg, wpa_alg_bip(params->alg) ? NL80211_ATTR_KEY_DEFAULT_MGMT : NL80211_ATTR_KEY_DEFAULT);
 #else
