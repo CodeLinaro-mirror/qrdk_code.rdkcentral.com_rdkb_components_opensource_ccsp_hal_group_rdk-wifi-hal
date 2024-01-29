@@ -1106,7 +1106,12 @@ int platform_pre_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
     return 0;
 }
 
-int wifi_setQamPlus(int radioIndex)
+int wifi_setQamPlus(void *priv)
+{
+    return 0;
+}
+
+int wifi_setApRetrylimit(void *priv)
 {
     return 0;
 }

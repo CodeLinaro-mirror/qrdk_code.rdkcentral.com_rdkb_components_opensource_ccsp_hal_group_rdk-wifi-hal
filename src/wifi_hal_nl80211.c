@@ -4893,6 +4893,7 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
     wifi_drv_set_txpower(interface, radio->oper_param.transmitPower);
 
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, 0, NL80211_CMD_SET_WIPHY);
+
     nla_put_u32(msg, NL80211_ATTR_IFINDEX, interface->index);
     if (nl80211_fill_chandef(msg, radio, interface) == -1) {
         return -1;
@@ -4926,6 +4927,7 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
             }
 
            msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, 0, NL80211_CMD_SET_WIPHY);
+
            nla_put_u32(msg, NL80211_ATTR_IFINDEX, interface->index);
            if (nl80211_fill_chandef(msg, radio, interface) == -1) {
                 return -1;
@@ -4941,8 +4943,14 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
        }
         return -1;
     }
-
 Exit:
+    if (wifi_setApRetrylimit(interface) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d:failed to set retrylimit\n", __func__,__LINE__);
+    }
+
+    if (wifi_setQamPlus(interface) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d:failed to set Qamplus\n", __func__,__LINE__);
+    }
     if(reconfigure) {
         interface = hash_map_get_first(radio->interface_map);
         while (interface != NULL) {

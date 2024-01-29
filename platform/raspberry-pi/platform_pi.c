@@ -181,7 +181,12 @@ int platform_get_radio_phytemperature(wifi_radio_index_t index,
     return 0;
 }
 
-int wifi_setQamPlus(int radioIndex)
+int wifi_setQamPlus(void *priv)
+{
+    return 0;
+}
+
+int wifi_setApRetrylimit(void *priv)
 {
     return 0;
 }

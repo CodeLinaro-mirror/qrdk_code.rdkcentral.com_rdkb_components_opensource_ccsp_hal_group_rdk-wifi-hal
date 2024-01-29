@@ -456,10 +456,6 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         return RETURN_ERR;
     }
 
-    if (wifi_setQamPlus(index) != RETURN_OK) {
-        wifi_hal_error_print("%s:%d: radio index:%d failed to set QAMplus \n", __func__,__LINE__,index);
-    }
-
     memcpy((unsigned char *)&old_operationParam, (unsigned char *)&radio->oper_param, sizeof(wifi_radio_operationParam_t));
 
     nl80211_interface_enable(primary_interface->name, operationParam->enable);
@@ -582,12 +578,13 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         wifi_hal_error_print("%s:%d:Failed to update radio\n", __func__, __LINE__);
         goto reload_config;
     }
+
 #if !defined(_PLATFORM_RASPBERRYPI_)
     // Call Vendor HAL
     if (wifi_setRadioDfsAtBootUpEnable(index,operationParam->DfsEnabledBootup) != 0) {
         wifi_hal_dbg_print("%s:%d:Failed to Enable DFSAtBootUp on radio %d\n", __func__, __LINE__, index);
     }
-#endif    
+#endif
 
 Exit:
     if ((set_radio_params_fn = get_platform_set_radio_fn()) != NULL) {
