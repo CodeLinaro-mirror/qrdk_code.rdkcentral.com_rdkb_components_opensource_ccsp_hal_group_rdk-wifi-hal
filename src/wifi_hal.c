@@ -277,6 +277,8 @@ INT wifi_hal_init()
         flags_init_fn((int *)&g_wifi_hal.platform_flags);
     }
 
+    wifi_hal_info_print("%s:%d: HOSTAP_VERSION: %d\n", __func__, __LINE__, HOSTAPD_VERSION);
+
     wifi_hal_info_print("%s:%d: done\n", __func__, __LINE__);
 
     return RETURN_OK;
@@ -3506,7 +3508,9 @@ void wifi_hal_send_mgmt_frame(int apIndex,mac_address_t sta, const unsigned char
     os_memcpy(hdr->addr2, interface->mac, ETH_ALEN);
     os_memcpy(hdr->addr3, interface->mac, ETH_ALEN);
 
-#if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 //2.11
+    wifi_drv_send_mlme(interface,buf, 24+data_len, 0, 0, NULL, 0,0,0,0);
+#elif HOSTAPD_2_10 //2.10
     wifi_drv_send_mlme(interface,buf, 24+data_len, 0, 0, NULL, 0,0,0);
 #else
     wifi_drv_send_mlme(interface,buf,24+data_len, 0, 0, NULL, 0);

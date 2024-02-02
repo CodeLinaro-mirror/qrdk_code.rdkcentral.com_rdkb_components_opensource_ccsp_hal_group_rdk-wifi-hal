@@ -1113,10 +1113,17 @@ void recv_data_frame(wifi_interface_info_t *interface)
         pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
     } else if (vap->vap_mode == wifi_vap_mode_sta) {
         if (interface->u.sta.wpa_sm) {
+#if HOSTAPD_VERSION >= 211 //2.11
+            if (!interface->u.sta.wpa_sm->eapol || !eapol_sm_rx_eapol(interface->u.sta.wpa_sm->eapol,(unsigned char *)&sta,
+                (unsigned char *)hdr, buflen - sizeof(struct ieee8023_hdr), FRAME_ENCRYPTION_UNKNOWN)) {
+                wpa_sm_rx_eapol(interface->u.sta.wpa_sm, (unsigned char *)&sta, (unsigned char *)hdr, buflen - sizeof(struct ieee8023_hdr), FRAME_ENCRYPTION_UNKNOWN);
+            }
+#else
             if (!interface->u.sta.wpa_sm->eapol || !eapol_sm_rx_eapol(interface->u.sta.wpa_sm->eapol,(unsigned char *)&sta,
                 (unsigned char *)hdr, buflen - sizeof(struct ieee8023_hdr))) {
                 wpa_sm_rx_eapol(interface->u.sta.wpa_sm, (unsigned char *)&sta, (unsigned char *)hdr, buflen - sizeof(struct ieee8023_hdr));
             }
+#endif
         }
         else if (interface->u.sta.state < WPA_ASSOCIATED) {
             interface->u.sta.pending_rx_eapol = true;
@@ -3133,8 +3140,11 @@ static void wiphy_info_extended_capab(wifi_driver_data_t *drv,
 
     nla_for_each_nested(attr, tb, rem) {
         unsigned int len;
+#if HOSTAPD_VERSION >= 211 // 2.11
+        struct drv_nl80211_iface_capa *capa;
+#else
         struct drv_nl80211_ext_capa *capa;
-
+#endif // 2.11
         nla_parse(tb1, NL80211_ATTR_MAX, nla_data(attr),
               nla_len(attr), NULL);
 
@@ -7354,9 +7364,15 @@ int wifi_drv_read_sta_data(void *priv,
     return 0;
 }
 
-#if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 //2.11
+int wifi_drv_send_mlme(void *priv, const u8 *data,
+                      size_t data_len,int noack,
+                      unsigned int freq, const u16 *csa_offs,
+                      size_t csa_offs_len, int no_encrypt,
+                      unsigned int wait, int link_id)
+#elif HOSTAPD_2_10 //2.10
  int wifi_drv_send_mlme(void *priv, const u8 *data,
-                                          size_t data_len,int noack,
+                      size_t data_len,int noack,
                       unsigned int freq, const u16 *csa_offs,
                       size_t csa_offs_len, int no_encrypt,
                       unsigned int wait)
@@ -7447,18 +7463,24 @@ int wifi_send_response_failure(int ap_index, const u8 *mac, int frame_type, int 
 
     switch(frame_type) {
         case WLAN_FC_STYPE_ASSOC_RESP:
-            #if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 //2.11
+                /* setting allow_mld_addr_trans to false */
+                send_assoc_resp(hapd, NULL, mac, status_code, 0, NULL, 0, rssi, 1, false);
+#elif HOSTAPD_2_10 //2.10
                 send_assoc_resp(hapd, NULL, mac, status_code, 0, NULL, 0, rssi, 1);
-            #else
+#else
                 send_assoc_resp(hapd, NULL, mac, status_code, 0, NULL, 0, rssi);
-            #endif
+#endif
             break;
         case WLAN_FC_STYPE_REASSOC_RESP:
-            #if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 //2.11
+                /* setting allow_mld_addr_trans to false */
+                send_assoc_resp(hapd, NULL, mac, status_code, 1, NULL, 0, rssi, 1, false);
+#elif HOSTAPD_2_10 //2.10
                 send_assoc_resp(hapd, NULL, mac, status_code, 1, NULL, 0, rssi, 1);
-            #else
+#else
                 send_assoc_resp(hapd, NULL, mac, status_code, 1, NULL, 0, rssi);
-            #endif
+#endif
             break;
         default:
             break;
@@ -7524,7 +7546,10 @@ int wifi_drv_sta_disassoc(void *priv, const u8 *own_addr, const u8 *addr, u16 re
     memcpy(mgmt.sa, own_addr, ETH_ALEN);
     memcpy(mgmt.bssid, own_addr, ETH_ALEN);
     mgmt.u.disassoc.reason_code = host_to_le16(reason);
-#if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 //2.11
+    return wifi_drv_send_mlme(priv, (u8 *) &mgmt,
+                                IEEE80211_HDRLEN + sizeof(mgmt.u.disassoc), 0, 0, NULL, 0, 0, 0, 0);
+#elif HOSTAPD_2_10 //2.10
     return wifi_drv_send_mlme(priv, (u8 *) &mgmt,
                                 IEEE80211_HDRLEN + sizeof(mgmt.u.disassoc), 0, 0, NULL, 0, 0, 0);
 #else
@@ -7572,7 +7597,11 @@ int wifi_drv_sta_notify_deauth(void *priv, const u8 *own_addr, const u8 *addr, u
     return 0;
 }
 
+#if HOSTAPD_VERSION >= 211 //2.11
+int wifi_drv_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, u16 reason, int link_id)
+#else
 int wifi_drv_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, u16 reason)
+#endif
 {
     wifi_interface_info_t *interface;
     wifi_vap_info_t *vap;
@@ -7627,7 +7656,10 @@ int wifi_drv_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, u16 reas
     memcpy(mgmt.bssid, own_addr, ETH_ALEN);
     mgmt.u.deauth.reason_code = host_to_le16(reason);
     wifi_hal_info_print("%s:%d: Send drv mlme: client mac:%s reason_code:%d\n", __func__, __LINE__, to_mac_str(addr, mac_str), reason);
-#if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 //2.11
+    return wifi_drv_send_mlme(priv, (u8 *) &mgmt,
+                                IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0, 0, 0, 0);
+#elif HOSTAPD_2_10 //2.10
     return wifi_drv_send_mlme(priv, (u8 *) &mgmt,
                                 IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0, 0, 0);
 #else
@@ -7637,15 +7669,25 @@ int wifi_drv_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, u16 reas
     return 0;
 }
 
+#if HOSTAPD_VERSION >= 211 //2.11
+int wifi_drv_set_sta_vlan(void *priv, const u8 *addr,
+                       const char *ifname, int vlan_id, int link_id)
+#else
 int wifi_drv_set_sta_vlan(void *priv, const u8 *addr,
                        const char *ifname, int vlan_id)
+#endif
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
     return 0;
 }
 
+#if HOSTAPD_VERSION >= 211 //2.11
+int wifi_drv_set_tx_queue_params(void *priv, int queue, int aifs,
+                    int cw_min, int cw_max, int burst_time, int link_id)
+#else
 int wifi_drv_set_tx_queue_params(void *priv, int queue, int aifs,
                     int cw_min, int cw_max, int burst_time)
+#endif
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
     return 0;
@@ -7754,7 +7796,11 @@ int wifi_drv_flush(void *priv)
     return ret;
 }
 
+#if HOSTAPD_VERSION >= 211 //2.11
+int wifi_drv_get_seqnum(const char *iface, void *priv, const u8 *addr, int idx, int link_id, u8 *seq)
+#else
 int wifi_drv_get_seqnum(const char *iface, void *priv, const u8 *addr, int idx, u8 *seq)
+#endif
 {
     wifi_interface_info_t *interface;
     struct nl_msg *msg;
@@ -7879,9 +7925,15 @@ int nl80211_tx_control_port(wifi_interface_info_t *interface, const u8 *dest,
     return nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
 }
 
+#if HOSTAPD_VERSION >= 211 //2.11
+int wifi_drv_hapd_send_eapol(
+    void *priv, const u8 *addr, const u8 *data,
+    size_t data_len, int encrypt, const u8 *own_addr, u32 flags, int link_id)
+#else
 int wifi_drv_hapd_send_eapol(
     void *priv, const u8 *addr, const u8 *data,
     size_t data_len, int encrypt, const u8 *own_addr, u32 flags)
+#endif
 {
     int ret;
     unsigned char buff[2048];
@@ -9535,7 +9587,7 @@ int wifi_drv_set_ap(void *priv, struct wpa_driver_ap_params *params)
     struct nl_msg *msg;
     int ret;
     int num_suites;
-#ifndef HOSTAPD_2_10
+#if HOSTAPD_VERSION < 210 //2.10
     int smps_mode;
 #endif
     u32 suites[10], suite;

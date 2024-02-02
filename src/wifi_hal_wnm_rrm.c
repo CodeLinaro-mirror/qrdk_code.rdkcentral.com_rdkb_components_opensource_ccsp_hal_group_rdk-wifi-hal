@@ -676,7 +676,11 @@ int wifi_rrm_send_beacon_req(wifi_interface_info_t *interface, const u8 *addr,
     if (ch_width && ch_center_freq0 && ch_center_freq1) {
         wpabuf_put_u8(buf, WLAN_BEACON_REQUEST_SUBELEM_WIDE_BW_CHSWITCH); /* wide bandwidth channel switch sub element id */
         wpabuf_put_u8(buf, 5);   /* sub element length */
+#if HOSTAPD_VERSION >= 211 // 2.11
+        wpabuf_put_u8(buf, WLAN_EID_WIDE_BW_CHSWITCH); /* wide bandwidth channel switch element id */
+#else
         wpabuf_put_u8(buf, WLAN_EID_VHT_WIDE_BW_CHSWITCH); /* wide bandwidth channel switch element id */
+#endif //2.11
         wpabuf_put_u8(buf, 3);   /* element length */
         wpabuf_put_u8(buf, *ch_width);
         wpabuf_put_u8(buf, *ch_center_freq0);

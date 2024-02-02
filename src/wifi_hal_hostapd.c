@@ -1716,7 +1716,12 @@ static void wpa_sm_sta_deauthenticate(void *ctx, u16 reason_code)
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__); 
 }
 
-#if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 //2.11
+static int wpa_sm_sta_set_key(void *ctx, int link_id, enum wpa_alg alg,
+               const u8 *addr, int key_idx, int set_tx,
+               const u8 *seq, size_t seq_len,
+               const u8 *key, size_t key_len, enum key_flag key_flag)
+#elif HOSTAPD_2_10 //2.10
 static int wpa_sm_sta_set_key(void *ctx, enum wpa_alg alg,
                const u8 *addr, int key_idx, int set_tx,
                const u8 *seq, size_t seq_len,
@@ -1735,7 +1740,12 @@ static int wpa_sm_sta_set_key(void *ctx, enum wpa_alg alg,
     interface = (wifi_interface_info_t *)ctx;
    // vap = &interface->vap_info;
     //radio = get_radio_by_rdk_index(vap->radio_index);
-#if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 // 2.11
+    struct wpa_driver_set_key_params params_conversion = {
+        interface->name, alg, addr, key_idx, set_tx, seq, seq_len, key, key_len, 0, key_flag, link_id};
+
+    return g_wpa_driver_nl80211_ops.set_key( interface, &params_conversion);
+#elif HOSTAPD_2_10 //2.10
     struct wpa_driver_set_key_params params_conversion = {
         interface->name, alg, addr, key_idx, set_tx, seq, seq_len, key, key_len, 0, key_flag};
 
@@ -2226,7 +2236,11 @@ void start_bss(wifi_interface_info_t *interface)
 
     wifi_hal_dbg_print("%s:%d:ssid info ssid len:%zu\n", __func__, __LINE__, conf->ssid.ssid_len);
     //my_print_hex_dump(conf->ssid.ssid_len, conf->ssid.ssid);
+#if HOSTAPD_VERSION >= 211 //2.11
+    hostapd_setup_bss(hapd, 1, true);
+#else
     hostapd_setup_bss(hapd, 1);
+#endif
 
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 }

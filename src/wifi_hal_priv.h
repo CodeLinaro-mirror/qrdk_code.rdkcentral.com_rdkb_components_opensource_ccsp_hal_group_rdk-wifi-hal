@@ -27,10 +27,8 @@
 #include "common/ieee802_11_defs.h"
 #include "common/wpa_ctrl.h"
 #include "common/sae.h"
-#include "common/dpp.h"
 #include "radius/radius.h"
 #include "radius/radius_client.h"
-#include "p2p/p2p.h"
 #include "fst/fst.h"
 #include "crypto/crypto.h"
 #include "crypto/tls.h"
@@ -46,11 +44,8 @@
 #include "beacon.h"
 #include "ap_mlme.h"
 #include "vlan_init.h"
-#include "p2p_hostapd.h"
 #include "gas_serv.h"
 #include "wnm_ap.h"
-#include "mbo_ap.h"
-#include "ndisc_snoop.h"
 #include "sta_info.h"
 #include "vlan.h"
 #include "wps_hostapd.h"
@@ -90,7 +85,9 @@ extern "C" {
 
 #define WIFI_HAL_MAJOR  3
 #define WIFI_HAL_MINOR  0
-#ifdef HOSTAPD_2_10
+#ifdef HOSTAPD_2_11
+    #define HOSTAPD_VERSION 211
+#elif HOSTAPD_2_10
     #define HOSTAPD_VERSION 210
 #else
     #define HOSTAPD_VERSION 209
@@ -238,7 +235,11 @@ typedef struct {
 
     u8 *extended_capa, *extended_capa_mask;
     unsigned int extended_capa_len;
+#if HOSTAPD_VERSION >= 211 //2.11
+    struct drv_nl80211_iface_capa iface_ext_capa[NL80211_IFTYPE_MAX];
+#else
     struct drv_nl80211_ext_capa iface_ext_capa[NL80211_IFTYPE_MAX];
+#endif // 2.11
     unsigned int num_iface_ext_capa;
 
     unsigned int num_multichan_concurrent;
@@ -802,9 +803,15 @@ int pick_akm_suite(int sel);
 void wifi_hal_send_mgmt_frame(int apIndex,mac_address_t sta, const u8 *data,size_t data_len,unsigned int freq);
 int wifi_drv_sta_disassoc(void *priv, const u8 *own_addr, const u8 *addr, u16 reason);
 void wifi_hal_disassoc(int vap_index, int status, uint8_t *mac);
-#if HOSTAPD_VERSION >= 210 //2.10
+#ifdef HOSTAPD_2_11 //2.11
  int wifi_drv_send_mlme(void *priv, const u8 *data,
-                                          size_t data_len,int noack,
+                      size_t data_len,int noack,
+                      unsigned int freq, const u16 *csa_offs,
+                      size_t csa_offs_len, int no_encrypt,
+                      unsigned int wait, int link_id);
+#elif HOSTAPD_2_10 //2.10
+ int wifi_drv_send_mlme(void *priv, const u8 *data,
+                      size_t data_len,int noack,
                       unsigned int freq, const u16 *csa_offs,
                       size_t csa_offs_len, int no_encrypt,
                       unsigned int wait);

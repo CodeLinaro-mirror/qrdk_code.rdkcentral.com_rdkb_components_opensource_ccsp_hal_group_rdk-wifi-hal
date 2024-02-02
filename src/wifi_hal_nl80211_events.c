@@ -449,8 +449,13 @@ static void nl80211_connect_event(wifi_interface_info_t *interface, struct nlatt
         hdr = (struct ieee802_1x_hdr *)(interface->u.sta.rx_eapol_buff + sizeof(struct ieee8023_hdr));
 
         //XXX: eapol_sm_rx_eapol
+#if HOSTAPD_VERSION >= 211 //2.11
+        wpa_sm_rx_eapol(interface->u.sta.wpa_sm, (unsigned char *)&interface->u.sta.src_addr, (unsigned char *)hdr,
+            interface->u.sta.buff_len - sizeof(struct ieee8023_hdr), FRAME_ENCRYPTION_UNKNOWN);
+#else
         wpa_sm_rx_eapol(interface->u.sta.wpa_sm, (unsigned char *)&interface->u.sta.src_addr, (unsigned char *)hdr,
             interface->u.sta.buff_len - sizeof(struct ieee8023_hdr));
+#endif
         interface->u.sta.pending_rx_eapol = false;
     }
 
