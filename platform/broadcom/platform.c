@@ -1983,8 +1983,6 @@ INT wifi_getApAssociatedDeviceDiagnosticResult3(INT apIndex,
     sta_list_t sta_list = {};
     wifi_interface_info_t *interface;
 
-    wifi_hal_dbg_print("%s:%d NL diag result for %d\n", __func__, __LINE__, apIndex);
-
     interface = get_interface_by_vap_index(apIndex);
     if (interface == NULL) {
         wifi_hal_error_print("%s:%d Failed to get interface for index %d\n", __func__, __LINE__,
