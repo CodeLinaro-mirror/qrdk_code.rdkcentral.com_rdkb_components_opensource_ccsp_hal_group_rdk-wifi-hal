@@ -5250,18 +5250,15 @@ static int scan_results_handler(struct nl_msg *msg, void *arg)
         return NL_SKIP;
     }
 
-    if (callbacks->scan_result_callback == NULL) {
-        wifi_hal_error_print("%s:%d: [SCAN] Scan results call back not registered\n", __func__, __LINE__);
-        return NL_SKIP;
-    }
-
     pthread_mutex_lock(&interface->scan_info_mutex);
     count = hash_map_count(interface->scan_info_map);
     if (count == 0) {
         pthread_mutex_unlock(&interface->scan_info_mutex);
         wifi_hal_error_print("%s:%d: [SCAN] No Scan results...\n", __func__, __LINE__);
         bss = NULL;
-        callbacks->scan_result_callback(interface->vap_info.radio_index, &bss, &count);
+        if (callbacks->scan_result_callback != NULL) {
+            callbacks->scan_result_callback(interface->vap_info.radio_index, &bss, &count);
+        }
         return NL_SKIP;
     }
 
@@ -5306,18 +5303,22 @@ static int scan_results_handler(struct nl_msg *msg, void *arg)
         wifi_hal_dbg_print("%s:%d: [SCAN] scan found %u (total)\n", __func__, __LINE__, total_ap_count);
     }
 
-    if (ssid_found_count < count) {
-        wifi_bss_info_t* new_bss = realloc(bss, ssid_found_count * sizeof(wifi_bss_info_t));
-        if (!new_bss) {
-            // - error, but not critical, original array still is valid
-            wifi_hal_error_print("%s:%d: [SCAN] memory re-allocation error!\n", __func__, __LINE__);
+    if (callbacks->scan_result_callback != NULL && interface->vap_info.vap_mode == wifi_vap_mode_sta) {
+        if (ssid_found_count < count) {
+            wifi_bss_info_t* new_bss = realloc(bss, ssid_found_count * sizeof(wifi_bss_info_t));
+            if (!new_bss) {
+                // - error, but not critical, original array still is valid
+                wifi_hal_error_print("%s:%d: [SCAN] memory re-allocation error!\n", __func__, __LINE__);
+            }
+            else
+                bss = new_bss;
         }
-        else
-            bss = new_bss;
-    }
 
-    // It is assumed that "bss" has to be released by callback function:
-    callbacks->scan_result_callback(interface->vap_info.radio_index, &bss, &ssid_found_count);
+        // It is assumed that "bss" has to be released by callback function:
+        callbacks->scan_result_callback(interface->vap_info.radio_index, &bss, &ssid_found_count);
+    } else {
+        free(bss);
+    }
 
     return NL_SKIP;
 }
