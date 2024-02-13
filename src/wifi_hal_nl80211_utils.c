@@ -212,34 +212,34 @@ wifi_interface_name_idex_map_t interface_index_map[] = {
 #endif
 
 #ifdef XB10_PORT
-    {1, 0,  "wl0.1",   "brlan0",   100,   0,      "private_ssid_2g"},
-    {0, 1,  "wl1.1",   "brlan0",   100,   1,      "private_ssid_5g"},
-    {1, 0,  "wl0.2",   "brlan1",   101,   2,      "iot_ssid_2g"},
-    {0, 1,  "wl1.2",   "brlan1",   101,   3,      "iot_ssid_5g"},
-    {1, 0,  "wl0.3",   "brlan2",   102,   4,      "hotspot_open_2g"},
-    {0, 1,  "wl1.3",   "brlan3",   103,   5,      "hotspot_open_5g"},
-    {1, 0,  "wl0.4",   "br106",    106,   6,      "lnf_psk_2g"},
-    {0, 1,  "wl1.4",   "br106",    106,   7,      "lnf_psk_5g"},
-    {1, 0,  "wl0.5",   "brlan4",   104,   8,      "hotspot_secure_2g"},
-    {0, 1,  "wl1.5",   "brlan5",   105,   9,      "hotspot_secure_5g"},
-    {1, 0,  "wl0.6",   "br106",    106,   10,     "lnf_radius_2g"},
-    {0, 1,  "wl1.6",   "br106",    106,   11,     "lnf_radius_5g"},
-    {1, 0,  "wl0.7",   "brlan112", 112,   12,     "mesh_backhaul_2g"},
-    {0, 1,  "wl1.7",   "brlan113", 113,   13,     "mesh_backhaul_5g"},
-    {1, 0,  "wl0",     "",         0,     14,     "mesh_sta_2g"},
-    {0, 1,  "wl1",     "",         0,     15,     "mesh_sta_5g"},
-    {2, 2,  "wl2.1",   "brlan0",   100,   16,     "private_ssid_6g"},
-    {2, 2,  "wl2.2",   "brlan1",   101,   17,     "iot_ssid_6g"},
-    {2, 2,  "wl2.3",   "bropen6g", 2253,  18,     "hotspot_open_6g"},
+    {2, 0,  "wl0.1",   "brlan0",   100,   0,      "private_ssid_2g"},
+    {1, 1,  "wl1.1",   "brlan0",   100,   1,      "private_ssid_5g"},
+    {2, 0,  "wl0.2",   "brlan1",   101,   2,      "iot_ssid_2g"},
+    {1, 1,  "wl1.2",   "brlan1",   101,   3,      "iot_ssid_5g"},
+    {2, 0,  "wl0.3",   "brlan2",   102,   4,      "hotspot_open_2g"},
+    {1, 1,  "wl1.3",   "brlan3",   103,   5,      "hotspot_open_5g"},
+    {2, 0,  "wl0.4",   "br106",    106,   6,      "lnf_psk_2g"},
+    {1, 1,  "wl1.4",   "br106",    106,   7,      "lnf_psk_5g"},
+    {2, 0,  "wl0.5",   "brlan4",   104,   8,      "hotspot_secure_2g"},
+    {1, 1,  "wl1.5",   "brlan5",   105,   9,      "hotspot_secure_5g"},
+    {2, 0,  "wl0.6",   "br106",    106,   10,     "lnf_radius_2g"},
+    {1, 1,  "wl1.6",   "br106",    106,   11,     "lnf_radius_5g"},
+    {2, 0,  "wl0.7",   "brlan112", 112,   12,     "mesh_backhaul_2g"},
+    {1, 1,  "wl1.7",   "brlan113", 113,   13,     "mesh_backhaul_5g"},
+    {2, 0,  "wl0",     "",         0,     14,     "mesh_sta_2g"},
+    {1, 1,  "wl1",     "",         0,     15,     "mesh_sta_5g"},
+    {0, 2,  "wl2.1",   "brlan0",   100,   16,     "private_ssid_6g"},
+    {0, 2,  "wl2.2",   "brlan1",   101,   17,     "iot_ssid_6g"},
+    {0, 2,  "wl2.3",   "bropen6g", 2253,  18,     "hotspot_open_6g"},
 #if 0
-    {2, 2,  "wl2.4",   "brlan6",   106,   19,     "lnf_psk_6g"},
+    {0, 2,  "wl2.4",   "brlan6",   106,   19,     "lnf_psk_6g"},
 #endif
-    {2, 2,  "wl2.5",   "brsecure6g",2256, 20,     "hotspot_secure_6g"},
+    {0, 2,  "wl2.5",   "brsecure6g",2256, 20,     "hotspot_secure_6g"},
 #if 0
-    {2, 2,  "wl2.6",   "br106",    106,   21,     "lnf_radius_6g"},
+    {0, 2,  "wl2.6",   "br106",    106,   21,     "lnf_radius_6g"},
 #endif
-    {2, 2,  "wl2.7",   "brlan114", 114,   22,     "mesh_backhaul_6g"},
-    {2, 2,  "wl2",     "",         0,     23,     "mesh_sta_6g"},
+    {0, 2,  "wl2.7",   "brlan114", 114,   22,     "mesh_backhaul_6g"},
+    {0, 2,  "wl2",     "",         0,     23,     "mesh_sta_6g"},
 #endif
 
 #ifdef SCXER10_PORT
@@ -272,7 +272,6 @@ wifi_interface_name_idex_map_t interface_index_map[] = {
     {0, 2,  "wl2.7",   "brlan114", 114,   22,     "mesh_backhaul_6g"},
     {0, 2,  "wl2",     "",         0,     23,     "mesh_sta_6g"},
 #endif
-
 
 #ifdef SKYSR213_PORT // for Broadcom based platforms
     {0, 0,  "wl0.1",   "brlan0",  100,    0,      "private_ssid_2g"},
@@ -312,9 +311,9 @@ static radio_interface_mapping_t l_radio_interface_map[] = {
 #endif
 
 #if defined(XB10_PORT) 
-    { 1, 0, "radio1", "wl0"},
-    { 0, 1, "radio2", "wl1"},
-    { 2, 2, "radio3", "wl2"},
+    { 2, 0, "radio1", "wl0"},
+    { 1, 1, "radio2", "wl1"},
+    { 0, 2, "radio3", "wl2"},
 #endif
 
 #if defined(SCXER10_PORT) 
