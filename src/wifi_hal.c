@@ -3575,3 +3575,50 @@ INT wifi_hal_getRadioTemperature(wifi_radio_index_t radioIndex,
     wifi_hal_dbg_print("%s:%d Temperature is %u\n", __func__, __LINE__, radioPhyTemperature->radio_Temperature);
     return RETURN_OK;
 }
+
+bool is_db_upgrade_required(char* inactive_firmware)
+{
+#ifdef TCHCBRV2_PORT
+    char *firmware_version = NULL, *saveptr = NULL;
+    float sw_version = 0.0;
+    FILE *fp2 = NULL, *fp = NULL;
+    wifi_hal_info_print("%s Inactive firmware is %s\n",__func__, inactive_firmware);
+
+    if (strstr(inactive_firmware,"sprint") || strstr(inactive_firmware,"stable2")) {
+        wifi_hal_info_print("%s Firmware is sprint or stable2\n",__func__);
+        return false;
+    } else {
+        firmware_version = strtok_r(inactive_firmware, "_", &saveptr);
+        firmware_version = strtok_r(NULL, "_", &saveptr);
+        wifi_hal_info_print("%s Firmware version is %s \n",__func__, firmware_version);
+
+        if (firmware_version != NULL) {
+            if ((strncmp(firmware_version, "PROD", strlen("PROD")) == 0) || (strncmp(firmware_version, "DEV", strlen("DEV")) == 0)) {
+                firmware_version = strtok_r(NULL, "_", &saveptr);
+                wifi_hal_info_print("%s Image is %s\n",__func__,firmware_version);
+            } else {
+                wifi_hal_info_print("%s Image is %s \n",__func__, firmware_version);
+            }
+            sw_version = strtof(firmware_version, NULL);
+            wifi_hal_info_print("%s Value of sw_version is %f \n",__func__, sw_version);
+            if ((sw_version <= 6.7) && (sw_version > 0)) {
+                wifi_hal_info_print("%s Software version is 6.7 or less than that\n",__func__);
+                fp2 = fopen("/nvram/wifi_db_update_required", "a");
+                if (fp2 != NULL) {
+                    fclose(fp2);
+                }
+                fp = fopen("/tmp/db_update_required", "a");
+                if (fp != NULL) {
+                    fclose(fp);
+                }
+                return true;
+            } else {
+                wifi_hal_info_print("%s Software version is %f \n",__func__, sw_version);
+                return false;
+            }
+        }
+   }
+    return true;
+#endif
+    return false;
+}
