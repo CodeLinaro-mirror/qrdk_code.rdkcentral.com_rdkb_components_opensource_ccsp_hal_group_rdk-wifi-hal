@@ -869,6 +869,14 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
     sprintf(param_name, "wl%d_bcn", index);
     set_decimal_nvram_param(param_name, operationParam->beaconInterval);
 
+    memset(param_name, 0, sizeof(param_name));
+    sprintf(param_name, "wl%d_reg_mode", index);
+    if(operationParam->DfsEnabled) {
+        set_string_nvram_param(param_name, "h");
+    } else {
+        set_string_nvram_param(param_name, "d");
+    }
+
     return 0;
 }
 
@@ -910,13 +918,6 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
 
         prepare_param_name(param_name, interface_name, "_radio");
         set_decimal_nvram_param(param_name, 1);
-
-        prepare_param_name(param_name, interface_name, "_reg_mode");
-        if (radio->iconf.ieee80211h != 0) {
-            set_string_nvram_param(param_name, "h");
-        } else {
-            set_decimal_nvram_param(param_name, radio->iconf.ieee80211h);
-        }
 
         if (map->vap_array[index].vap_mode == wifi_vap_mode_ap) {
 
