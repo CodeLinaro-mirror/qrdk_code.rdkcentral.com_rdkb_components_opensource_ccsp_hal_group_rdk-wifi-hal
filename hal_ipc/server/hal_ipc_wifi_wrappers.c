@@ -338,7 +338,9 @@ INT wifi_hal_steering_clientDisconnect( UINT steeringgroupIndex,
     }
 
     if ((type == DISCONNECT_TYPE_DEAUTH) || (type == DISCONNECT_TYPE_DISASSOC)) {
+        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
         ap_sta_disconnect(&interface->u.ap.hapd, NULL, client_mac, reason);
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
     } else {
         wifi_hal_info_print("%s:%d: apIndex:%d unknown event type:%d\n", __func__, __LINE__, apIndex, type);
         return RETURN_ERR;
