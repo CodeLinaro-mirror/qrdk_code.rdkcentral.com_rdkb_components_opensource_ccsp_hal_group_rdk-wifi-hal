@@ -2546,6 +2546,7 @@ static INT _wifi_hal_getNeighboringWiFiStatus(INT radioIndex, wifi_neighbor_ap2_
     if (interface->scan_state == WIFI_SCAN_STATE_STARTED) {
         pthread_mutex_unlock(&interface->scan_state_mutex);
         wifi_hal_dbg_print("%s:%d: [SCAN] Scan is running, come later\n", __func__, __LINE__);
+        errno = EAGAIN;
         return WIFI_HAL_INTERNAL_ERROR;
     }
 
