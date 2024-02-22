@@ -1265,7 +1265,9 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         mode->mode = HOSTAPD_MODE_IEEE80211A;
     }
 #ifdef FEATURE_IEEE80211BE
-    // TODO: need to add rule for 80211be
+    /*
+        TODO: need to add rule for ieee80211be variant
+    */
 #endif
 
     wifi_hal_info_print("%s:%d: Interface: %s band: %d mode:%p has %d rates\n", __func__, __LINE__, 
@@ -1343,7 +1345,9 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         case WIFI_CHANNELBANDWIDTH_80_80MHZ:
             break;
 #ifdef FEATURE_IEEE80211BE
-// TODO: need to add case for 320MHz.
+        /*
+            TODO: Need to add a rule for 320MHz
+        */
 #endif
 
         default:
@@ -1361,10 +1365,13 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         dl_list_init(&iface->sta_seen);
         interface->u.ap.iface_initialized = true;
     }
-#ifdef FEATURE_IEEE80211BE
-    // TODO: we need to check if some specific params should be set
-    // for other platforms.
+#ifdef FEATURE_IEEE80211BE    
+    /*
+        TODO: we need to check if some specific params should be set
+        for other platforms.
+    */
 #endif
+
 #ifdef CMXB7_PORT
     iface->drv_flags = radio->driver_data.capa.flags;
     //iface->drv_flags |= WPA_DRIVER_FLAGS_INACTIVITY_TIMER;
@@ -1636,24 +1643,6 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
         //iconf->require_ht = 1;
     }
 
-    // Need to turn on AX mode for BE standard if we don't have any other variants
-    // to mimic AX logic like a ieee80211be.
-    // For ieee80211be PoC only.
-#ifdef FEATURE_IEEE80211BE
-    bool is_ieee80211be = !(param->variant & ~WIFI_80211_VARIANT_BE) && (param->variant & WIFI_80211_VARIANT_BE);
-     if ((param->variant & WIFI_80211_VARIANT_AX) || is_ieee80211be) {
-        if (param->band == WIFI_FREQUENCY_5_BAND) {
-            iconf->hw_mode = HOSTAPD_MODE_IEEE80211A;
-            iconf->ieee80211ac = 1;
-        } else {
-            iconf->hw_mode = HOSTAPD_MODE_IEEE80211G;
-        }
-        iconf->ieee80211ax = 1;
-        //iconf->ieee80211n = 1;
-        //iconf->require_ht = 1;
-        //iconf->require_vht = 1;
-    }
-#else
     if (param->variant & WIFI_80211_VARIANT_AX) {
         if (param->band == WIFI_FREQUENCY_5_BAND) {
             iconf->hw_mode = HOSTAPD_MODE_IEEE80211A;
@@ -1665,6 +1654,23 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
         //iconf->ieee80211n = 1;
         //iconf->require_ht = 1;
         //iconf->require_vht = 1;
+    }
+
+
+#ifdef FEATURE_IEEE80211BE
+    bool is_ieee80211be = !(param->variant & ~WIFI_80211_VARIANT_BE) && (param->variant & WIFI_80211_VARIANT_BE);
+     if (is_ieee80211be) {
+        if (param->band == WIFI_FREQUENCY_5_BAND) {
+            iconf->hw_mode = HOSTAPD_MODE_IEEE80211A;
+            iconf->ieee80211ac = 1;
+            //iconf->require_vht = 1;
+        } else {
+            iconf->hw_mode = HOSTAPD_MODE_IEEE80211G;
+        }
+        iconf->ieee80211ax = 1;
+        iconf->ieee80211be = 1;
+        //iconf->require_he = 1;
+        //iconf->require_eht = 1;
     }
 #endif
 
@@ -1687,11 +1693,10 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     case WIFI_CHANNELBANDWIDTH_80_80MHZ:
         bandwidth = CHANWIDTH_80P80MHZ;
         break;
-    // TODO: we don't have CHANWIDTH_320MHZ for ieee802_11_defs.h
 #ifdef FEATURE_IEEE80211BE
     case WIFI_CHANNELBANDWIDTH_320MHZ:
-        wifi_hal_dbg_print("%s:%d:!!! NOT DEFINED. WIFI_CHANNELBANDWIDTH_320MHZ->CHANWIDTH_80MHZ\n", __func__, __LINE__);
-        bandwidth = CHANWIDTH_80MHZ;
+        bandwidth = CHANWIDTH_320MHZ;
+        break;
 #endif
     default:
         break;

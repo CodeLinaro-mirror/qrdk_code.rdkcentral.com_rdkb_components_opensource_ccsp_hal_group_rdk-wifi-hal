@@ -4724,11 +4724,12 @@ static int nl80211_fill_chandef(struct nl_msg *msg, wifi_radio_info_t *radio, wi
         case WIFI_CHANNELBANDWIDTH_80_80MHZ:
             width = NL80211_CHAN_WIDTH_80P80;
             break;
-
 #ifdef FEATURE_IEEE80211BE
-        /* TODO */
+        case WIFI_CHANNELBANDWIDTH_320MHZ:
+            width = NL80211_CHAN_WIDTH_320;
+            //freq1 = get_bw320_center_freq(param, country);
+            break;
 #endif
-
         default:
             width = NL80211_CHAN_WIDTH_20;
             break;
