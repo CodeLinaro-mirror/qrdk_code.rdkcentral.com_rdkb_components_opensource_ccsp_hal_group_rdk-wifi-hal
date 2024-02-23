@@ -636,7 +636,7 @@ INT wifi_anqpSendResponse(UINT apIndex, mac_address_t sta, unsigned char token, 
     memcpy(anqp_gas_initial_response_frame->rsp_body, anqpBuffer, total_length);
 
    wifi_anqp_dbg_print(1, "we have a gas query response to fill the buffer\n", __func__, __LINE__);
-#if !defined (RDK_ONEWIFI)
+#if !defined (RDK_ONEWIFI) || defined(TCHCBRV2_PORT)
     ULONG hm_channel = 0;
     UINT radioIndex = apIndex % 2;
     wifi_getRadioChannel(radioIndex, &hm_channel);
