@@ -909,11 +909,9 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
         }
         pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 
-        if (station) {
-            for (int i = 0; i < callbacks->num_disassoc_cbs; i++) {
-                if (callbacks->disassoc_cb[i] != NULL) {
-                    callbacks->disassoc_cb[i](vap->vap_index, to_mac_str(sta, sta_mac_str), reason);
-                }
+        for (int i = 0; i < callbacks->num_disassoc_cbs; i++) {
+            if (callbacks->disassoc_cb[i] != NULL) {
+                callbacks->disassoc_cb[i](vap->vap_index, to_mac_str(sta, sta_mac_str), reason);
             }
         }
 
