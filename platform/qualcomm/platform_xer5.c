@@ -554,6 +554,22 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
     snprintf(param, sizeof(param), "%s%d.dtimPeriod", RADIO_PREFIX, index);
     syscfg_nvram_set_int(param, operationParam->dtimPeriod);
 
+    if (index == RDK_2G_RADIO){
+        for (apIndex = 0; apIndex < MAX_NUM_VAP_PER_RADIO; apIndex++){
+            if (isValidAPIndex(VAP_RADIO_2G[apIndex])){
+                wifi_setRadioFragmentationThreshold(VAP_RADIO_2G[apIndex], operationParam->fragmentationThreshold);
+            }
+        }
+    }
+
+    if (index == RDK_5G_RADIO){
+        for (apIndex = 0; apIndex < MAX_NUM_VAP_PER_RADIO; apIndex++){
+            if (isValidAPIndex(VAP_RADIO_5G[apIndex])){
+                wifi_setRadioFragmentationThreshold(VAP_RADIO_5G[apIndex], operationParam->fragmentationThreshold);
+            }
+        }
+    }
+
     memset(param, 0 ,sizeof(param));
     snprintf(param, sizeof(param), "%s%d.fragmentationThreshold", RADIO_PREFIX, index);
     syscfg_nvram_set_int(param, operationParam->fragmentationThreshold);
