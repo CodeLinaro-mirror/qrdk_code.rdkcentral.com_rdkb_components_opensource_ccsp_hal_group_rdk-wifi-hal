@@ -4725,6 +4725,10 @@ static int nl80211_fill_chandef(struct nl_msg *msg, wifi_radio_info_t *radio, wi
             width = NL80211_CHAN_WIDTH_80P80;
             break;
 
+#ifdef FEATURE_IEEE80211BE
+        /* TODO */
+#endif
+
         default:
             width = NL80211_CHAN_WIDTH_20;
             break;

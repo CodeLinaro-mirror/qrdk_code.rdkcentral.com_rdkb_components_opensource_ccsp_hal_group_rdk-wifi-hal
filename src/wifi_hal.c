@@ -438,6 +438,18 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         wifi_hal_error_print("%s:%d:Could not find radio index:%d\n", __func__, __LINE__, index);
         return RETURN_ERR;
     }
+
+/* Temporary solution to verify 11be features, need to remove */
+#ifdef FEATURE_IEEE80211BE
+    if(radio->oper_param.band == WIFI_FREQUENCY_6_BAND && (operationParam->channelWidth == WIFI_CHANNELBANDWIDTH_320MHZ)) {
+        if(radio->oper_param.channelWidth == WIFI_CHANNELBANDWIDTH_80MHZ) {
+            operationParam->channelWidth = WIFI_CHANNELBANDWIDTH_160MHZ;
+        } else {
+            operationParam->channelWidth = WIFI_CHANNELBANDWIDTH_80MHZ;
+        }
+    }
+#endif
+
     if ((set_radio_pre_init_fn = get_platform_set_radio_pre_init_fn()) != NULL) {
         if (set_radio_pre_init_fn(index, operationParam) < 0){
             wifi_hal_error_print("%s:%d: Error in setting radio pre init\n", __func__, __LINE__);

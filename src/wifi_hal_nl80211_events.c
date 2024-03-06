@@ -633,6 +633,7 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
         l_channel_width = WIFI_CHANNELBANDWIDTH_80_80MHZ;
         break;
     default:
+        wifi_hal_info_print("%s:%d: unsupported ChanWidth: %d. set 20mhz default\n", __func__, __LINE__, bw);
         l_channel_width = WIFI_CHANNELBANDWIDTH_20MHZ;
         break;
     }
@@ -641,10 +642,10 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
                              && (*p_prev_channelWidth == l_channel_width))) {
         return;
     } else {
-        wifi_hal_dbg_print("%s:%d: ifidx:%d vap_name:%s on radio:%d channel:%d freq:%d bandwidth:%d cf1:%d cf2:%d \
-                            channelType:%d wifi_chan_event_type:%d radar_event_type %d\n", __func__, __LINE__,
-                            ifidx, interface->vap_info.vap_name, interface->vap_info.radio_index, channel, freq, bw,
-                            cf1, cf2, ch_type, wifi_chan_event_type, event_type);
+        wifi_hal_dbg_print("%s:%d: ifidx:%d vap_name:%s on radio:%d channel:%d freq:%d bandwidth:%d cf1:%d cf2:%d ",
+            __func__, __LINE__, ifidx, interface->vap_info.vap_name, interface->vap_info.radio_index, channel, freq, bw, cf1, cf2);
+        wifi_hal_dbg_print("channelType:%d wifi_chan_event_type:%d radar_event_type %d\n",
+            ch_type, wifi_chan_event_type, event_type);
     }
 
     memcpy(&tmp_radio_param,radio_param,sizeof(wifi_radio_operationParam_t));

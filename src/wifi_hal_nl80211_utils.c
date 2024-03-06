@@ -1784,6 +1784,15 @@ void wifi_hal_print(wifi_hal_log_level_t level, const char *format, ...)
         }
     }
 
+    static const char *level_marker[WIFI_HAL_LOG_LVL_MAX] =
+    {
+        [WIFI_HAL_LOG_LVL_DEBUG] = "<D>",
+        [WIFI_HAL_LOG_LVL_INFO] = "<I>",
+        [WIFI_HAL_LOG_LVL_ERROR] = "<E>",
+    };
+    if (level < WIFI_HAL_LOG_LVL_MAX)
+        snprintf(&buff[strlen(buff)], 256 - strlen(buff), " %s ", level_marker[level]);
+
     fprintf(fpg, "%s ", buff);
     va_start(list, format);
     vfprintf(fpg, format, list);
