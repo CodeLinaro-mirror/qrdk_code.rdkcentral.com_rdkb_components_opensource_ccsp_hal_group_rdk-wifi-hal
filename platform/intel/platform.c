@@ -13,6 +13,7 @@
 #include "wifi_hal.h"
 #include "wifi_hal_priv.h"
 #include "arris_rpc.h"
+#include "platform_hal.h"
 
 #if HAL_IPC
 #include "hal_ipc.h"
@@ -34,6 +35,10 @@
 
 #define RADIO_VAP_STATUS_SHM_OBJ_SIZE 1024
 #define RADIO_VAP_STATUS_SHM_OBJ_NAME "radio_vap_status_info"
+typedef enum {
+    LED_SOLID_STATE,
+    LED_BLINK_STATE,
+} led_states_t;
 
 int platform_pre_init()
 {
@@ -747,8 +752,61 @@ int platform_pre_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
     return 0;
 }
 
+static void set_led_status(int led_color, led_states_t led_state, int led_interval)
+{
+    LEDMGMT_PARAMS ledMgmt = {0};
+    int ret;
+
+    ledMgmt.LedColor = led_color;
+    ledMgmt.State    = led_state;// 0 for Solid, 1 for Blink.
+    ledMgmt.Interval = led_interval;
+    if ((ret = platform_hal_setLed(&ledMgmt)) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: LED status set failure %i\n", __func__, __LINE__, ret);
+    }
+}
+
 int platform_wps_event(wifi_wps_event_t data)
 {
+    static LEDMGMT_PARAMS curr_led_value;
+    static uint8_t wps_active = 0;
+
+    switch(data.event) {
+        case WPS_EV_PBC_ACTIVE:
+        case WPS_EV_PIN_ACTIVE:
+            if (!wps_active) {
+                if(platform_hal_getLed(&curr_led_value) != RETURN_OK) {
+                    wifi_hal_error_print("%s:%d led status get failure:led color:%d led_state:%d led_interval:%d\r\n", __func__,
+                            __LINE__, curr_led_value.LedColor, curr_led_value.State, curr_led_value.Interval);
+                } else {
+                    wifi_hal_dbg_print("%s:%d current led color:%d led_state:%d led_interval:%d\r\n", __func__, __LINE__,
+                            curr_led_value.LedColor, curr_led_value.State, curr_led_value.Interval);
+                }
+
+                // set wps led color to blue
+                set_led_status(LED_BLUE, LED_BLINK_STATE, 0);
+                wifi_hal_dbg_print("%s:%d set wps led color to blue\r\n", __func__, __LINE__);
+                wps_active = 1;
+            }
+            break;
+        case WPS_EV_SUCCESS:
+        case WPS_EV_PBC_TIMEOUT:
+        case WPS_EV_PBC_DISABLE:
+        case WPS_EV_PIN_TIMEOUT:
+        case WPS_EV_PIN_DISABLE:
+            if (wps_active) {
+                // set wps led color to white
+                set_led_status(curr_led_value.LedColor, curr_led_value.State, curr_led_value.Interval);
+                wifi_hal_dbg_print("%s:%d set led color:%d led_state:%d led_interval:%d\r\n", __func__, __LINE__,
+                                curr_led_value.LedColor, curr_led_value.State, curr_led_value.Interval);
+                wps_active = 0;
+            }
+            break;
+
+        default:
+            wifi_hal_info_print("%s:%d wps event[%d] not handle\r\n", __func__, __LINE__, data.event);
+            break;
+    }
+
     return 0;
 }
 
