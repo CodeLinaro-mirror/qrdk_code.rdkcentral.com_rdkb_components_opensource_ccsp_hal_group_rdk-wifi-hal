@@ -3336,6 +3336,19 @@ void wifi_hal_apDisassociatedDevice_callback_register(wifi_apDisassociatedDevice
     callbacks->num_disassoc_cbs++;
 }
 
+void wifi_hal_radius_eap_failure_callback_register(wifi_radiusEapFailure_callback func)
+{
+    wifi_device_callbacks_t *callbacks;
+
+    callbacks = get_hal_device_callbacks();
+
+    if (callbacks == NULL || callbacks->num_radius_eap_cbs >= MAX_REGISTERED_CB_NUM) {
+        return;
+    }
+    callbacks->radius_eap_cb[callbacks->num_radius_eap_cbs] = func;
+    callbacks->num_radius_eap_cbs++;
+}
+
 void wifi_hal_staConnectionStatus_callback_register(wifi_staConnectionStatus_callback func)
 {
     wifi_device_callbacks_t *callbacks;

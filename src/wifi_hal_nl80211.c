@@ -10213,6 +10213,31 @@ int     wifi_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, int reas
     return 0;
 }
 
+int    wifi_drv_send_radius_eap_failure(void *priv, int failure_code)
+{
+    wifi_interface_info_t *interface;
+    wifi_vap_info_t *vap;
+
+    interface = (wifi_interface_info_t *)priv;
+    vap = &interface->vap_info;
+
+    //Call the radius_eap callback here to onewifi
+    wifi_device_callbacks_t *callbacks;
+
+    callbacks = get_hal_device_callbacks();
+
+    if (callbacks == NULL) {
+        return -1;
+    }
+
+    for (int i = 0; i < callbacks->num_radius_eap_cbs; i++) {
+        if (callbacks->radius_eap_cb[i] != NULL) {
+            callbacks->radius_eap_cb[i](vap->vap_index, failure_code);
+        }
+    }
+    return 0;
+}
+
 #if HOSTAPD_VERSION >= 210 //2.10
 int     wifi_drv_set_key(void *priv, struct wpa_driver_set_key_params *params)
 #else
@@ -10710,4 +10735,5 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .get_sta_measurements = wifi_drv_get_sta_measurements,
 #endif // CONFIG_USE_HOSTAP_BTM_PATCH
 #endif // CONFIG_VENDOR_COMMANDS
+    .radius_eap_failure = wifi_drv_send_radius_eap_failure,
 };
