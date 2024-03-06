@@ -6653,6 +6653,10 @@ static int scan_info_handler(struct nl_msg *msg, void *arg)
         ie = nla_data(bss[NL80211_BSS_INFORMATION_ELEMENTS]);
         len = nla_len(bss[NL80211_BSS_INFORMATION_ELEMENTS]);
         wifi_hal_dbg_print("[SCAN] BSSID: %s, IE LEN %d\n", bssid_str, len);
+        if (len > 512) {
+            wifi_hal_error_print("[Wrong NL SCAN output] BSSID: %s, IE LEN %d\n", bssid_str, len);
+            return NL_SKIP;
+        }
     } else {
         ie = NULL;
         len = 0;
