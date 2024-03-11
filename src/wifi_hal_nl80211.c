@@ -880,6 +880,10 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
             // - don't handle frame by calling wpa_supplicant_event() if action frame was already handled:
             forward_frame = (WIFI_HAL_UNSUPPORTED == handle_rrm_action_frame(interface, sta, mgmt, len, sig_dbm));
             break;
+        case wifi_action_frame_type_public:
+            // - don't handle frame by calling wpa_supplicant_event() if action frame was already handled:
+            forward_frame = (WIFI_HAL_UNSUPPORTED == handle_public_action_frame(vap->vap_index, sta, (wifi_publicActionFrameHdr_t *)mgmt, len));
+            break;
         default:
             break;
         }
