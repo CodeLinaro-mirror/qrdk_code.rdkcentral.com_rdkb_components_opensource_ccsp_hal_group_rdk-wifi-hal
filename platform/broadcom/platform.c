@@ -46,6 +46,7 @@ int platform_set_ecomode_for_radio(const int wl_idx, const bool eco_pwr_down);
 int platform_set_gpio_config_for_ecomode(const int wl_idx, const bool eco_pwr_down);
 #endif // defined (ENABLED_EDPD) && defined(_SR213_PRODUCT_REQ_)
 
+#ifndef NEWPLATFORM_PORT
 static char const *bss_nvifname[] = {
     "wl0",      "wl1",
     "wl0.1",    "wl1.1",
@@ -89,6 +90,7 @@ static int get_ccspwifiagent_interface_name_from_vap_index(unsigned int vap_inde
     }
     return RETURN_OK;
 }
+#endif
 
 static void set_wl_runtime_configs (const wifi_vap_info_map_t *vap_map)
 {
@@ -343,7 +345,11 @@ int platform_post_init(wifi_vap_info_map_t *vap_map)
                 for (index = 0; index < vap_map->num_vaps; index++) {
                     memset(param_name, 0 ,sizeof(param_name));
                     memset(interface_name, 0, sizeof(interface_name));
+#ifdef NEWPLATFORM_PORT
+                    get_interface_name_from_vap_index(vap_map->vap_array[index].vap_index, interface_name);
+#else
                     get_ccspwifiagent_interface_name_from_vap_index(vap_map->vap_array[index].vap_index, interface_name);
+#endif
                     if (vap_map->vap_array[index].vap_mode == wifi_vap_mode_ap) {
                         prepare_param_name(param_name, interface_name, "_bss_maxassoc");
                         set_decimal_nvram_param(param_name, vap_map->vap_array[index].u.bss_info.bssMaxSta);
@@ -366,7 +372,11 @@ int nvram_get_vap_enable_status(bool *vap_enable, int vap_index)
     char nvram_name[NVRAM_NAME_SIZE];
 
     memset(interface_name, 0, sizeof(interface_name));
+#ifdef NEWPLATFORM_PORT
+    get_interface_name_from_vap_index(vap_index, interface_name);
+#else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
+#endif
 
     snprintf(nvram_name, sizeof(nvram_name), "%s_vap_enabled", interface_name);
 #if defined(WLDM_21_2)
@@ -389,7 +399,12 @@ int nvram_get_current_security_mode(wifi_security_modes_t *security_mode,int vap
     wifi_security_modes_t current_security_mode;
 
     memset(interface_name, 0, sizeof(interface_name));
+#ifdef NEWPLATFORM_PORT
+    get_interface_name_from_vap_index(vap_index, interface_name);
+#else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
+#endif
+
     snprintf(nvram_name, sizeof(nvram_name), "%s_akm", interface_name);
 #if defined(WLDM_21_2)
     sec_mode_str = wlcsm_nvram_get(nvram_name);
@@ -427,7 +442,11 @@ int nvram_get_default_password(char *l_password, int vap_index)
     char *key_passphrase;
 
     memset(interface_name, 0, sizeof(interface_name));
+#ifdef NEWPLATFORM_PORT
+    get_interface_name_from_vap_index(vap_index, interface_name);
+#else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
+#endif
     snprintf(nvram_name, sizeof(nvram_name), "%s_wpa_psk", interface_name);
 #if defined(WLDM_21_2)
     key_passphrase = wlcsm_nvram_get(nvram_name);
@@ -662,7 +681,11 @@ int nvram_get_current_ssid(char *l_ssid, int vap_index)
     char *ssid;
 
     memset(interface_name, 0, sizeof(interface_name));
+#ifdef NEWPLATFORM_PORT
+    get_interface_name_from_vap_index(vap_index, interface_name);
+#else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
+#endif
     snprintf(nvram_name, sizeof(nvram_name), "%s_ssid", interface_name);
 #if defined(WLDM_21_2)
     ssid = wlcsm_nvram_get(nvram_name);
@@ -853,7 +876,11 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
         }
 
         memset(interface_name, 0, sizeof(interface_name));
+#ifdef NEWPLATFORM_PORT
+        get_interface_name_from_vap_index(map->vap_array[index].vap_index, interface_name);
+#else
         get_ccspwifiagent_interface_name_from_vap_index(map->vap_array[index].vap_index, interface_name);
+#endif
 
         prepare_param_name(param_name, interface_name, "_ifname");
         set_string_nvram_param(param_name, interface_name);
@@ -1189,7 +1216,11 @@ int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm)
     }
 
     memset(interface_name, 0, sizeof(interface_name));
+#ifdef NEWPLATFORM_PORT
+    get_interface_name_from_vap_index(vap_index, interface_name);
+#else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
+#endif
     snprintf(nvram_name, sizeof(nvram_name), "%s_bcnprs_txpwr_offset", interface_name);
 #if defined(WLDM_21_2)
     str_value = wlcsm_nvram_get(nvram_name);
