@@ -268,7 +268,7 @@ INT wifi_hal_init()
         return RETURN_ERR;
     }
 
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     for (i = 0; i < g_wifi_hal.num_radios; i++) {
         wifi_interface_info_t *interface;
         radio = get_radio_by_rdk_index(i);
@@ -279,7 +279,7 @@ INT wifi_hal_init()
             interface = hash_map_get_next(radio->interface_map, interface);
         }
     }
-#endif
+#endif // CMXB7_PORT && VNTXER5_PORT
 
     if ((flags_init_fn = get_platform_flags_init_fn()) != NULL) {
         wifi_hal_dbg_print("%s:%d: set platform specific flags\n", __func__, __LINE__);
@@ -787,7 +787,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
     int set_acl = 0;
 #else
     int filtermode;
-#endif
+#endif // CMXB7_PORT || _PLATFORM_RASPBERRYPI_
     //bssid_t null_mac = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
     RADIO_INDEX_ASSERT(index);
@@ -1046,7 +1046,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                 return RETURN_ERR;
             }
         }
-#endif
+#endif // CMXB7_PORT || _PLATFORM_RASPBERRYPI_
         if (vap->vap_mode == wifi_vap_mode_ap) {
             wifi_hal_info_print("%s:%d: vap index:%d set power:%d\n",  __func__, __LINE__,
                 vap->vap_index, vap->u.bss_info.mgmtPowerControl);
@@ -1063,7 +1063,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             radio->index);
         set_vap_params_fn(index, map);
     }
-    
+
     return RETURN_OK;
 }
 

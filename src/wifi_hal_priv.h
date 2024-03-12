@@ -138,6 +138,7 @@ extern "C" {
 #define     MAX_BSSID_IN_ESS    8
 
 #define BUF_SIZE         32
+#define NL_SOCK_MAX_BUF_SIZE             262144
 #define NVRAM_NAME_SIZE  32
 #define WPS_METHODS_SIZE 512
 #define WPS_PIN_SIZE     9
@@ -394,6 +395,11 @@ typedef struct wifi_interface_info_t {
     int spurious_nl_event_fd;
     struct nl_cb *spurious_nl_cb;
 
+
+    struct nl_handle *bss_nl_connect_event;
+    int bss_nl_connect_event_fd;
+    struct nl_cb *bss_nl_cb;
+
     union {
         wifi_ap_priv_t  ap;
         wifi_sta_priv_t sta;
@@ -410,6 +416,7 @@ typedef struct wifi_interface_info_t {
     int beacon_set;
     int mgmt_frames_registered;
     int spurious_frames_registered;
+    int bss_frames_registered;
     hash_map_t  *acl_map;
 
     /* Scan support */

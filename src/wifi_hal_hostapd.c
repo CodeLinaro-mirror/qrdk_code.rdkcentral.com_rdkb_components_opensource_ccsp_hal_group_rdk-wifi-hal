@@ -1372,7 +1372,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     */
 #endif
 
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     iface->drv_flags = radio->driver_data.capa.flags;
     //iface->drv_flags |= WPA_DRIVER_FLAGS_INACTIVITY_TIMER;
     iface->drv_flags |= WPA_DRIVER_FLAGS_EAPOL_TX_STATUS;
@@ -1423,7 +1423,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     if (iface->current_mode->vht_capab & VHT_CAP_SUPP_CHAN_WIDTH_160MHZ) {
         iface->conf->vht_capab |= VHT_CAP_SUPP_CHAN_WIDTH_160MHZ;
     }
-#endif
+#endif // CMXB7_PORT && VNTXER5_PORT
     if(preassoc_supp_rates) {
       os_free(preassoc_supp_rates);
       preassoc_supp_rates = NULL;
