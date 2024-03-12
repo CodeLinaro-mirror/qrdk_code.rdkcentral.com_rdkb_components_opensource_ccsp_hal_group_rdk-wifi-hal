@@ -53,6 +53,11 @@
 #include <aes_siv.h>
 #include <wifi_hal_rdk_framework.h>
 
+/* WPS_METHOD_LIMIT */
+/* WIFI_ONBOARDINGMETHODS_USBFLASHDRIVE | WIFI_ONBOARDINGMETHODS_ETHERNET | WIFI_ONBOARDINGMETHODS_LABEL | WIFI_ONBOARDINGMETHODS_DISPLAY | WIFI_ONBOARDINGMETHODS_EXTERNALNFCTOKEN | WIFI_ONBOARDINGMETHODS_INTEGRATEDNFCTOKEN | WIFI_ONBOARDINGMETHODS_NFCINTERFACE | WIFI_ONBOARDINGMETHODS_PUSHBUTTON | WIFI_ONBOARDINGMETHODS_PIN | WIFI_ONBOARDINGMETHODS_PHYSICALPUSHBUTTON | WIFI_ONBOARDINGMETHODS_PHYSICALDISPLAY | WIFI_ONBOARDINGMETHODS_VIRTUALPUSHBUTTON |WIFI_ONBOARDINGMETHODS_VIRTUALDISPLAY | WIFI_ONBOARDINGMETHODS_EASYCONNECT  = 0x7FFF */ 
+
+#define WPS_METHOD_LIMIT 0x7FFF
+
 wifi_device_callbacks_t    g_device_callbacks;
 
 wifi_device_callbacks_t *get_device_callbacks()
@@ -377,8 +382,7 @@ int validate_wifi_interface_vap_info_params(wifi_vap_info_t *vap_info, char *msg
         snprintf(msg + strlen(msg), len - strlen(msg), " wps enable: %d", bss_info->wps.enable);
     }
     if (bss_info->wps.enable == true) {
-        if (bss_info->wps.methods < 0 || bss_info->wps.methods > WIFI_ONBOARDINGMETHODS_EASYCONNECT ||
-                (bss_info->wps.methods &(bss_info->wps.methods - 1)) != 0) {
+        if (bss_info->wps.methods < 0 || bss_info->wps.methods > WPS_METHOD_LIMIT) {
             ret = RETURN_ERR;
             snprintf(msg + strlen(msg), len - strlen(msg), " wps method: %d", bss_info->wps.methods);
         }
