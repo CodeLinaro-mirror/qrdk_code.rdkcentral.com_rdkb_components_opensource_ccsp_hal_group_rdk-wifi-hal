@@ -579,6 +579,8 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
     int ret = 0;
     uint32_t apIndex = 0, primary_vap_index = 0;// check private vap index
     int channel = 0;
+    char *guard_int = NULL;
+
     if (operationParam == NULL || check_radio_index(index) != 0 ) {
         wifi_hal_error_print("%s:%d returning error param:%p index:%d\n",__func__,__LINE__, operationParam, index);
         return -1;
@@ -647,6 +649,32 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
     memset(temp_buff, 0 ,sizeof(temp_buff));
     snprintf(param, sizeof(param), "%s%d.beaconInterval", RADIO_PREFIX, index);
     syscfg_nvram_set_int(param, operationParam->beaconInterval);
+
+    memset(param, 0 ,sizeof(param));
+    snprintf(param, sizeof(param), "%s.%d.guardInterval", RADIO_PREFIX, index);
+    syscfg_nvram_set_int(param, operationParam->guardInterval);
+    switch(operationParam->guardInterval)
+    {
+        case wifi_guard_interval_400:
+            guard_int = "400nsec";
+            break;
+        case wifi_guard_interval_800:
+            guard_int = "800nsec";
+            break;
+        case wifi_guard_interval_1600:
+            guard_int = "1600nsec";
+            break;
+        case wifi_guard_interval_3200:
+            guard_int = "3200nsec";
+            break;
+    }
+    if(guard_int != NULL)
+    {
+        ret = wifi_setRadioGuardInterval(index, guard_int);
+        if(ret != RETURN_OK) {
+            wifi_hal_dbg_print("%s:%d Failed to set Guard Interval\n",__func__, __LINE__);
+        }
+    }
 
     if (index == RDK_2G_RADIO){
         for (apIndex = 0; apIndex < MAX_NUM_VAP_PER_RADIO; apIndex++){
