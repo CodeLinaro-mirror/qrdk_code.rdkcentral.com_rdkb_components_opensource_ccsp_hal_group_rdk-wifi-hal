@@ -7061,13 +7061,8 @@ int wifi_drv_switch_channel(void *priv, struct csa_settings *settings)
         }
 
         if (settings->beacon_csa.tail[csa_c_off_bcn] != settings->cs_count) {
-#ifdef _64BIT_ARCH_SUPPORT_
-            wifi_hal_error_print("%s:%d: beacon_csa.tail[csa_c_off_bcn]=%ld settings->cs_count=%d\n",
-                __func__, __LINE__, settings->beacon_csa.tail[csa_c_off_bcn], settings->cs_count);
-#else
             wifi_hal_error_print("%s:%d: beacon_csa.tail[csa_c_off_bcn]=%d settings->cs_count=%d\n",
                 __func__, __LINE__, settings->beacon_csa.tail[csa_c_off_bcn], settings->cs_count);
-#endif
             return -1;
         }
 
