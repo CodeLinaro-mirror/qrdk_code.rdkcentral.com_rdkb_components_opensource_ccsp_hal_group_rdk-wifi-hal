@@ -112,7 +112,7 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
 #ifdef _SKY_HUB_COMMON_PRODUCT_REQ_
     /* For SKY platforms, set as per _SKY macro defined */
     hal->wifi_prop.BssMaxStaAllow = BSS_MAX_NUM_STA_SKY;
-#elif TCXB8_PORT
+#elif defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT)
     /* For TCHXB8 platforms, set as per _XB8 macro defined */
     hal->wifi_prop.BssMaxStaAllow = BSS_MAX_NUM_STA_XB8;
 #else
