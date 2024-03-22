@@ -303,6 +303,35 @@ int validate_radio_operation_param(wifi_radio_operationParam_t *param)
     return RETURN_OK;
 }
 
+int validate_radius_vap_security_param(wifi_vap_security_t *security, char *msg, int len)
+{
+    int ret = RETURN_OK;
+
+    if ((strlen(security->u.radius.ip) == 0) || (security->u.radius.port == 0) ||
+        (strlen(security->u.radius.key) == 0)) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " Failed to validate vap security params radius ip:%s port:%d key:%s\n",
+                                security->u.radius.ip, security->u.radius.port, security->u.radius.key);
+    }
+    if ((strlen(security->u.radius.s_ip) == 0) || (security->u.radius.s_port == 0) ||
+        (strlen(security->u.radius.s_key) == 0)) {
+        ret = RETURN_ERR;
+        snprintf(msg + strlen(msg), len - strlen(msg), " Failed to validate vap security params radius s_ip:%s s_port:%d s_key:%s\n",
+                                security->u.radius.s_ip, security->u.radius.s_port, security->u.radius.s_key);
+    }
+    return ret;
+}
+
+bool get_sec_mode_support_radius(int mode)
+{
+    bool sec_mode = false;
+    if ((mode == wifi_security_mode_wpa_enterprise) || (mode == wifi_security_mode_wpa2_enterprise ) || (mode == wifi_security_mode_wpa3_enterprise) || (mode == wifi_security_mode_wpa_wpa2_enterprise)){
+        sec_mode = true;
+    }
+
+    return sec_mode;
+}
+
 int validate_wifi_interface_vap_info_params(wifi_vap_info_t *vap_info, char *msg, int len)
 {
     wifi_front_haul_bss_t *bss_info = &vap_info->u.bss_info;
@@ -330,9 +359,12 @@ int validate_wifi_interface_vap_info_params(wifi_vap_info_t *vap_info, char *msg
         snprintf(msg + strlen(msg), len - strlen(msg), " security mode: %d", bss_info->security.mode);
     }
     else if (bss_info->security.mode != wifi_security_mode_none && bss_info->security.mode != wifi_security_mode_enhanced_open && 
-            bss_info->security.u.key.key[0] == 0) {
+            (get_sec_mode_support_radius(bss_info->security.mode) != true) && (bss_info->security.u.key.key[0] == 0)) {
         ret = RETURN_ERR;
         snprintf(msg + strlen(msg), len - strlen(msg), " security key is NULL for security mode: %d", bss_info->security.mode);
+    } else if ((get_sec_mode_support_radius(bss_info->security.mode) == true) &&
+                (validate_radius_vap_security_param(&bss_info->security, msg, len) != RETURN_OK)) {
+        ret = RETURN_ERR;
     }
 
     switch (bss_info->security.encr) {
