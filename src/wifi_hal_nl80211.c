@@ -56,7 +56,7 @@ struct family_data {
     int id;
 };
 
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 struct phy_info_arg {
     u16 *num_modes;
     struct hostapd_hw_modes *modes;
@@ -85,10 +85,17 @@ void prepare_interface_fdset(wifi_hal_priv_t *priv)
         while (interface != NULL) {
             if (interface->vap_configured == true && interface->bridge_configured == true) {
                 vap = &interface->vap_info;
+#ifndef EAPOL_OVER_NL
                 sock_fd = (vap->vap_mode == wifi_vap_mode_ap) ?
                                     interface->u.ap.br_sock_fd:interface->u.sta.sta_sock_fd;
                 FD_SET(sock_fd, &priv->drv_rfds);
+#endif
                 if (interface->vap_info.vap_mode == wifi_vap_mode_ap) {
+#ifdef EAPOL_OVER_NL
+                    if (interface->bss_frames_registered == 1) {
+                        FD_SET(interface->bss_nl_connect_event_fd, &priv->drv_rfds);
+                    }
+#endif
                     if (interface->mgmt_frames_registered == 1) {
                         FD_SET(interface->nl_event_fd, &priv->drv_rfds);
                     }
@@ -129,6 +136,11 @@ int get_biggest_in_fdset(wifi_hal_priv_t *priv)
                                     interface->u.ap.br_sock_fd:interface->u.sta.sta_sock_fd;
                 }
                 if (interface->vap_info.vap_mode == wifi_vap_mode_ap) {
+#ifdef EAPOL_OVER_NL
+                    if (sock_fd < interface->bss_nl_connect_event_fd) {
+                        sock_fd = interface->bss_nl_connect_event_fd;
+                    }
+#endif
                     if (sock_fd < interface->nl_event_fd) {
                         sock_fd = interface->nl_event_fd;
                     }
@@ -172,6 +184,36 @@ static u32 sta_flags_nl80211(int flags)
 
     return f;
 }
+
+#ifdef EAPOL_OVER_NL
+bool bss_fd_isset(wifi_hal_priv_t *priv, wifi_interface_info_t **intf)
+{
+    bool found = false;
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+    unsigned int i;
+
+    for (i = 0; i < priv->num_radios; i++) {
+        radio = &priv->radio_info[i];
+        interface = hash_map_get_first(radio->interface_map);
+        while (interface != NULL) {
+            if (interface->vap_configured == true &&
+                interface->vap_info.vap_mode == wifi_vap_mode_ap &&
+                interface->bss_frames_registered == 1 &&
+                    FD_ISSET(interface->bss_nl_connect_event_fd, &priv->drv_rfds)) {
+                found = true;
+                *intf = interface;
+                break;
+            }
+
+            interface = hash_map_get_next(radio->interface_map, interface);
+        }
+
+    }
+
+    return found;
+}
+#endif
 
 bool mgmt_fd_isset(wifi_hal_priv_t *priv, wifi_interface_info_t **intf)
 {
@@ -239,9 +281,9 @@ bool bridge_fd_isset(wifi_hal_priv_t *priv, wifi_interface_info_t **intf)
     for (i = 0; i < priv->num_radios; i++) {
         radio = &priv->radio_info[i];
         interface = hash_map_get_first(radio->interface_map);
-        vap = &interface->vap_info;
 
         while (interface != NULL) {
+            vap = &interface->vap_info;
             if ((interface->vap_configured == true) && (interface->bridge_configured == true) &&
                     FD_ISSET(((vap->vap_mode == wifi_vap_mode_ap)?
                             interface->u.ap.br_sock_fd:interface->u.sta.sta_sock_fd), &priv->drv_rfds)) {
@@ -1385,10 +1427,18 @@ void *nl_recv_func(void *arg)
             }
         }
 
+#ifdef EAPOL_OVER_NL
+        if (bss_fd_isset(priv, &interface)) {
+            res = nl_recvmsgs((struct nl_sock *)interface->bss_nl_connect_event, interface->bss_nl_cb);
+            if (res < 0) {
+                wifi_hal_info_print("%s:%d: %s->nl_recvmsgs failed: %d\n", __func__, __LINE__, __func__, res);
+            }
+        }
+#else
         if (bridge_fd_isset(priv, &interface)) {
             recv_data_frame(interface);
         }
-
+#endif
         if (FD_ISSET(priv->link_fd, &priv->drv_rfds)) {
             recv_link_status();
         }
@@ -1627,6 +1677,43 @@ static int execute_send_and_recv(struct nl_cb *cb_ctx,
     nlmsg_free(msg);
     return err;
 }
+
+#ifdef EAPOL_OVER_NL
+static int nl80211_set_rx_control_port_owner(struct nl_msg *msg,
+        void *valid_data)
+{
+    wifi_interface_info_t *interface = (wifi_interface_info_t*)valid_data;
+    struct nl_handle *handle = interface->bss_nl_connect_event;
+    struct nl_cb *cb = interface->bss_nl_cb;
+    int ret = -1;
+
+    if (!msg) {
+        return -ENOMEM;
+    }
+
+    if (handle) {
+        ret = (nla_put_flag(msg, NL80211_ATTR_CONTROL_PORT_OVER_NL80211) ||
+                nla_put_flag(msg, NL80211_ATTR_SOCKET_OWNER) ||
+                nla_put_u16(msg, NL80211_ATTR_CONTROL_PORT_ETHERTYPE, ETH_P_PAE) ||
+                nla_put_flag(msg, NL80211_ATTR_CONTROL_PORT_NO_PREAUTH));
+        if (ret) {
+            wifi_hal_error_print("%s:%d: NL Socket Owner set failed \n", __func__, __LINE__);
+            return ret;
+        }
+    } else {
+        wifi_hal_error_print("%s:%d: NL BSS connect handle is NULL \n", __func__, __LINE__);
+        return ret;
+    }
+
+    ret = execute_send_and_recv(cb, handle, msg, NULL, valid_data, NULL, NULL);
+    if (ret) {
+        wifi_hal_error_print("%s:%d: Error sending \n", __func__, __LINE__);
+    }
+
+    return ret;
+}
+#endif
+
 
 int nl80211_send_and_recv(struct nl_msg *msg,
              int (*valid_handler)(struct nl_msg *, void *),
@@ -2452,7 +2539,7 @@ skip:   found = 0;
     return mode;
 }
 
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
                  enum ieee80211_op_mode opmode,
                  struct nlattr **tb, struct nlattr **tb_flags)
@@ -2747,7 +2834,7 @@ static unsigned int get_akm_suites_info(struct nlattr *tb)
     return key_mgmt;
 }
 
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 static void get_iface_akm_suites_info(wifi_radio_info_t *radio,
                     struct nlattr *nl_akms)
 {
@@ -2812,7 +2899,7 @@ static void get_iface_akm_suites_info(wifi_radio_info_t *radio,
                 key_mgmt);
     }
 }
-#endif // CMXB7_PORT
+#endif // CMXB7_PORT && VNTXER5_PORT
 
 static void wiphy_info_feature_flags(wifi_radio_info_t *radio,
                      struct nlattr *tb)
@@ -2950,7 +3037,7 @@ static void wiphy_info_ext_feature_flags(wifi_radio_info_t *radio,
                   NL80211_EXT_FEATURE_BEACON_RATE_VHT)) {
         capa->flags |= WPA_DRIVER_FLAGS_BEACON_RATE_VHT;
     }
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     if (ext_feature_isset(ext_features, len,
                   NL80211_EXT_FEATURE_BEACON_RATE_HE)) {
         capa->flags2 |= WPA_DRIVER_FLAGS2_BEACON_RATE_HE;
@@ -3018,7 +3105,7 @@ static void wiphy_info_ext_feature_flags(wifi_radio_info_t *radio,
         capa->flags |= WPA_DRIVER_FLAGS_OCE_STA;
     }
 #endif /* CONFIG_MBO */
-#ifdef CMXB7_PORT
+#if defined CMXB7_PORT || defined(VNTXER5_PORT)
     if (ext_feature_isset(ext_features, len,
                   NL80211_EXT_FEATURE_ENABLE_FTM_RESPONDER)) {
         capa->flags |= WPA_DRIVER_FLAGS_FTM_RESPONDER;
@@ -3372,15 +3459,17 @@ static int regulatory_domain_set_info_handler(struct nl_msg *msg, void *arg)
 static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
 {
     wifi_radio_info_t *radio;
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     struct wpa_driver_capa *capa;
-#endif
+#endif // CMXB7_PORT && VNTXER5_PORT
     struct nlattr *tb[NL80211_ATTR_MAX + 1];
     struct genlmsghdr *gnlh;
     //unsigned int *cmd;
     unsigned int j, phy_index;
     int rdk_radio_index;
-
+#if defined(VNTXER5_PORT)
+    int existing_radio_found = 0;
+#endif
     if (g_wifi_hal.num_radios >= MAX_NUM_RADIOS) {
         return NL_SKIP;
     }
@@ -3389,12 +3478,14 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
 
     nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
 
+#if !defined(VNTXER5_PORT)
     for (j = 0; j < g_wifi_hal.num_radios; j++)
     {
         if (strcmp(g_wifi_hal.radio_info[j].name, nla_get_string(tb[NL80211_ATTR_WIPHY_NAME])) == 0) {
             return NL_SKIP;
         }
     }
+#endif
 
     phy_index = nla_get_u32(tb[NL80211_ATTR_WIPHY]);
     rdk_radio_index = get_rdk_radio_index(phy_index);
@@ -3407,8 +3498,22 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     }
 
     //print_attributes(__func__, tb);
+#if !defined(VNTXER5_PORT)
     radio = &g_wifi_hal.radio_info[g_wifi_hal.num_radios];
     memset((unsigned char *)radio, 0, sizeof(wifi_radio_info_t));
+#else
+    for (int i = 0; i < MAX_NUM_RADIOS; i++) {
+        if (g_wifi_hal.radio_info[i].index == phy_index) {
+            radio = &g_wifi_hal.radio_info[i];
+            existing_radio_found = 1;
+            break;
+        }
+    }
+    if (!existing_radio_found) {
+        radio = &g_wifi_hal.radio_info[g_wifi_hal.num_radios];
+        g_wifi_hal.num_radios++;
+    }
+#endif
 
     if (tb[NL80211_ATTR_WIPHY]) {
         radio->index = phy_index;
@@ -3419,7 +3524,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     if (tb[NL80211_ATTR_WIPHY_NAME]) {
         strcpy(radio->name, nla_get_string(tb[NL80211_ATTR_WIPHY_NAME]));
     }
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     capa = &radio->driver_data.capa;
 
     if (tb[NL80211_ATTR_MAX_NUM_SCAN_SSIDS]) {
@@ -3585,7 +3690,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
         wifi_hal_info_print("%s:%d: nl80211: wiphy supported key_mgmt 0x%x\n", __func__, __LINE__,
                 capa->key_mgmt);
     }
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     if (tb[NL80211_ATTR_IFTYPE_AKM_SUITES]) {
         struct nlattr *nl_if;
         int rem_if;
@@ -3593,7 +3698,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
         nla_for_each_nested(nl_if, tb[NL80211_ATTR_IFTYPE_AKM_SUITES], rem_if)
             get_iface_akm_suites_info(radio, nl_if);
     }
-#endif // CMXB7_PORT
+#endif // CMXB7_PORT && VNTXER5_PORT
     if (tb[NL80211_ATTR_OFFCHANNEL_TX_OK]) {
         wifi_hal_info_print("%s:%d: nl80211: Using driver-based off-channel TX\n", __func__, __LINE__);
         capa->flags |= WPA_DRIVER_FLAGS_OFFCHANNEL_TX;
@@ -3681,13 +3786,14 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     if (tb[NL80211_ATTR_WIPHY_SELF_MANAGED_REG]) {
         capa->flags |= WPA_DRIVER_FLAGS_SELF_MANAGED_REGULATORY;
     }
-#endif
+#endif // CMXB7_PORT && VNTXER5_PORT
     if (tb[NL80211_ATTR_WDEV]) {
         radio->dev_id = nla_get_u64(tb[NL80211_ATTR_WDEV]);
     }
 
+#if !defined(VNTXER5_PORT)
     g_wifi_hal.num_radios++;
-
+#endif
     return NL_SKIP;
 
 }
@@ -3917,7 +4023,7 @@ static int interface_info_handler(struct nl_msg *msg, void *arg)
     return NL_SKIP;
 }
 
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 static int phy_info_rates_get_hw_features(struct hostapd_hw_modes *mode, struct nlattr *tb)
 {
     static struct nla_policy rate_policy[NL80211_BITRATE_ATTR_MAX + 1] = {
@@ -4173,9 +4279,50 @@ int update_channel_flags()
     return 0;
 }
 
+#if defined(VNTXER5_PORT)
+static int protocol_feature_handler(struct nl_msg *msg, void *arg)
+{
+    u32 *feat = arg;
+    struct nlattr *tb_msg[NL80211_ATTR_MAX + 1];
+    struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
+
+    nla_parse(tb_msg, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0),
+            genlmsg_attrlen(gnlh, 0), NULL);
+
+    if (tb_msg[NL80211_ATTR_PROTOCOL_FEATURES]) {
+
+        *feat = nla_get_u32(tb_msg[NL80211_ATTR_PROTOCOL_FEATURES]);
+    }
+
+    return NL_SKIP;
+}
+
+static u32 get_nl80211_protocol_features(int nl_id)
+{
+    u32 feat = 0;
+    struct nl_msg *msg;
+
+    msg = nl80211_drv_cmd_msg(nl_id, NULL, 0, NL80211_CMD_GET_PROTOCOL_FEATURES);
+    if (!msg) {
+        nlmsg_free(msg);
+        return 0;
+    }
+
+    if (nl80211_send_and_recv(msg, protocol_feature_handler, &feat, NULL, NULL) == 0) {
+        return feat;
+    }
+
+    return 0;
+}
+#endif //VNTXER5_PORT
+
 int init_nl80211()
 {
     int ret;
+#if defined(VNTXER5_PORT)
+    u32 feat;
+    int flags = 0;
+#endif
     unsigned int i;
     struct nl_msg *msg;
     wifi_radio_info_t *radio;
@@ -4264,9 +4411,19 @@ int init_nl80211()
     // dump all phy info
     g_wifi_hal.num_radios = 0;
     memset((unsigned char *)g_wifi_hal.radio_info, 0, MAX_NUM_RADIOS*sizeof(wifi_radio_info_t));
-
+#if !defined(VNTXER5_PORT)
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, NLM_F_DUMP, NL80211_CMD_GET_WIPHY);
     if (msg == NULL) {
+#else
+    feat = get_nl80211_protocol_features(g_wifi_hal.nl80211_id);
+
+    if (feat & NL80211_PROTOCOL_FEATURE_SPLIT_WIPHY_DUMP)
+        flags = NLM_F_DUMP;
+
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, flags, NL80211_CMD_GET_WIPHY);
+
+    if (!msg || nla_put_flag(msg, NL80211_ATTR_SPLIT_WIPHY_DUMP)) {
+#endif
         nlmsg_free(msg);
         return -1;
     }
@@ -8083,7 +8240,7 @@ int wifi_drv_sta_add(void *priv, struct hostapd_sta_add_params *params)
                 goto fail;
             }
         }
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
         if (params->he_capab) {
             wpa_hexdump(MSG_DEBUG, "  * he_capab",
                         params->he_capab, params->he_capab_len);
@@ -8248,7 +8405,7 @@ fail:
     return ret;
 }
 
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 static int cw2ecw(unsigned int cw)
 {
     int bit;
@@ -9106,7 +9263,7 @@ static int nl80211_set_regulatory_flags(struct phy_info_arg *results)
 struct hostapd_hw_modes *
 wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_domain)
 {
-#ifdef CMXB7_PORT 
+#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     struct nl_msg *msg; 
     struct phy_info_arg result = {
         .num_modes = num_modes,
@@ -9119,10 +9276,20 @@ wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_dom
     *num_modes = 0;
     *flags = 0; 
     *dfs_domain = 0;
-    
+#if !defined(VNTXER5_PORT)
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, NLM_F_DUMP, NL80211_CMD_GET_WIPHY);
     nla_put_flag(msg, NL80211_ATTR_SPLIT_WIPHY_DUMP);
     if (msg == NULL) {
+#else
+    u32 feat;
+    feat = get_nl80211_protocol_features(g_wifi_hal.nl80211_id);
+
+    if (feat & NL80211_PROTOCOL_FEATURE_SPLIT_WIPHY_DUMP)
+        *flags = NLM_F_DUMP;
+
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, flags, NL80211_CMD_GET_WIPHY);
+    if (!msg || nla_put_flag(msg, NL80211_ATTR_SPLIT_WIPHY_DUMP)) {
+#endif
         nlmsg_free(msg);
         return NULL;
     }
@@ -9605,6 +9772,68 @@ int set_bss_param(void *priv, struct wpa_driver_ap_params *params)
     return 0;
 }
 
+#ifdef EAPOL_OVER_NL
+static void nl80211_control_port_frame (wifi_interface_info_t* interface, struct nlattr **tb)
+{
+    u8 *src_addr;
+    u16 ethertype;
+
+    if (!tb[NL80211_ATTR_MAC] ||
+            !tb[NL80211_ATTR_FRAME] ||
+            !tb[NL80211_ATTR_CONTROL_PORT_ETHERTYPE]) {
+        return;
+    }
+
+    src_addr = nla_data(tb[NL80211_ATTR_MAC]);
+    ethertype = nla_get_u16(tb[NL80211_ATTR_CONTROL_PORT_ETHERTYPE]);
+
+    switch (ethertype) {
+        case ETH_P_RSN_PREAUTH:
+            wifi_hal_dbg_print("nl80211: Got pre-auth frame from "
+                    MACSTR " over control port unexpectedly",
+                    MAC2STR(src_addr));
+            break;
+        case ETH_P_PAE:
+            drv_event_eapol_rx(&interface->u.ap.hapd, src_addr,
+                    nla_data(tb[NL80211_ATTR_FRAME]),
+                    nla_len(tb[NL80211_ATTR_FRAME]));
+            break;
+        default:
+            wifi_hal_dbg_print("nl80211: Unxpected ethertype 0x%04x from "
+                    MACSTR " over control port",
+                    ethertype, MAC2STR(src_addr));
+            break;
+    }
+}
+
+int process_bss_frame(struct nl_msg *msg, void *arg)
+{
+    wifi_interface_info_t *interface;
+    struct genlmsghdr *gnlh;
+    struct nlattr *tb[NL80211_ATTR_MAX + 1], *attr;
+    unsigned int len;
+    unsigned char cat;
+    wifi_vap_info_t *vap;
+
+    gnlh = nlmsg_data(nlmsg_hdr(msg));
+    nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
+
+    interface = (wifi_interface_info_t *)arg;
+
+    switch(gnlh->cmd) {
+        case NL80211_CMD_CONTROL_PORT_FRAME:
+            nl80211_control_port_frame(interface, tb);
+            break;
+        default:
+            wifi_hal_dbg_print("%s:%d: BSS Event %d received for %s\n", __func__, __LINE__, gnlh->cmd,  interface->name);
+            break;
+    }
+
+    wifi_hal_dbg_print("%s:%d: BSS Event %d received for %s\n", __func__, __LINE__, gnlh->cmd,  interface->name);
+
+    return NL_SKIP;
+}
+#endif
 
 int wifi_drv_set_ap(void *priv, struct wpa_driver_ap_params *params)
 {
@@ -9806,13 +10035,25 @@ int wifi_drv_set_ap(void *priv, struct wpa_driver_ap_params *params)
             return -1;
         }
     }
+#ifdef EAPOL_OVER_NL
+    if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_CONTROL_PORT_FRAME && interface->bss_nl_connect_event_fd > 0 ) {
+        ret = nl80211_set_rx_control_port_owner(msg, interface);
+        if (ret) {
+            wifi_hal_error_print("%s:%d: failed to register for bss frames on interface %s, "
+                    "error: %d (%s)\n", __func__, __LINE__, interface->name, ret, strerror(-ret));
+            return -1;
+        }
 
+    } else {
+#endif
     ret = nl80211_send_and_recv(msg, beacon_info_handler, &g_wifi_hal, NULL, NULL);
     if (ret != 0) {
         wifi_hal_error_print("%s:%d: Failed to set beacon parameter for interface: %s error: %d(%s)\n", __func__, __LINE__, interface->name, ret, strerror(-ret));
         return -1;
     }
-
+#ifdef EAPOL_OVER_NL
+    }
+#endif
     interface->beacon_set = 1;
 
     if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_SET_BSS) {
@@ -9827,7 +10068,6 @@ int wifi_drv_set_ap(void *priv, struct wpa_driver_ap_params *params)
     {
         set_bss_param(priv, params);
     }
-
     return 0;
 }
 
@@ -9939,6 +10179,76 @@ static int spurious_frame_register_handler(struct nl_msg *msg, void *arg)
 
     return NL_SKIP;
 }
+
+#ifdef EAPOL_OVER_NL
+int nl80211_register_bss_frames(wifi_interface_info_t *interface)
+{
+    struct nl_msg *msg = NULL;
+    int ret = 0, err = 1;
+
+    if (interface->bss_frames_registered == 1) {
+        wifi_hal_info_print("%s:%d: bss frames handler already registered for %s\n", __func__,
+                __LINE__, interface->name);
+        return 0;
+    }
+
+    wifi_hal_info_print("%s:%d: register bss frames handler for %s\n", __func__, __LINE__,
+            interface->name);
+
+    interface->bss_nl_cb = nl_cb_alloc(NL_CB_DEFAULT);
+    if (interface->bss_nl_cb == NULL) {
+        wifi_hal_error_print("%s:%d: failed to alloc nl_cb for %s interface\n", __func__, __LINE__,
+                interface->name);
+        return -1;
+    }
+
+    nl_cb_set(interface->bss_nl_cb, NL_CB_SEQ_CHECK, NL_CB_CUSTOM, no_seq_check, NULL);
+    nl_cb_set(interface->bss_nl_cb, NL_CB_VALID, NL_CB_CUSTOM, process_bss_frame, interface);
+    nl_cb_set(interface->bss_nl_cb, NL_CB_ACK, NL_CB_CUSTOM, ack_handler, &err);
+
+    interface->bss_nl_connect_event = nl_create_handle(interface->bss_nl_cb, "connect");
+    if (interface->bss_nl_connect_event == NULL) {
+        wifi_hal_error_print("%s:%d: failed to create nl handle for %s interface\n", __func__,
+                __LINE__, interface->name);
+        goto error;
+    }
+
+    /*
+     * libnl uses a pretty small buffer (32 kB that gets converted to 64 kB)
+     * by default. It is possible to hit that limit in some cases where
+     * operations are blocked. Try to increase the buffer to make
+     * this less likely to occur.
+     */
+    err = nl_socket_set_buffer_size(interface->bss_nl_connect_event, NL_SOCK_MAX_BUF_SIZE, 0);
+    if (err < 0) {
+        wifi_hal_error_print("nl80211: Could not set nl_socket RX buffer size: %s",
+                nl_geterror(err));
+        /* continue anyway with the default (smaller) buffer */
+    }
+
+    nl_socket_set_nonblocking(interface->bss_nl_connect_event);
+
+    interface->bss_nl_connect_event_fd = nl_socket_get_fd((struct nl_sock *)
+            interface->bss_nl_connect_event);
+    wifi_hal_dbg_print("%s:%d: nl80211 bss socket descriptor: %d\n", __func__, __LINE__,
+            interface->bss_nl_connect_event_fd);
+
+    interface->bss_frames_registered = 1;
+
+    return 0;
+
+error:
+    if (interface->bss_nl_cb) {
+        nl_cb_put(interface->bss_nl_cb);
+        interface->bss_nl_cb = NULL;
+    }
+    if (interface->bss_nl_connect_event) {
+        nl_destroy_handles(&interface->bss_nl_connect_event);
+        interface->bss_nl_connect_event = NULL;
+    }
+    return -1;
+}
+#endif
 
 int nl80211_register_spurious_frames(wifi_interface_info_t *interface)
 {
@@ -10065,7 +10375,7 @@ int wifi_drv_set_operstate(void *priv, int state)
             interface->acl_map = hash_map_create();
         }
     }
-
+#ifndef EAPOL_OVER_NL
     sock_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_EAPOL));
     if (sock_fd < 0) {
         wifi_hal_error_print("%s:%d: Failed to open raw socket on bridge: %s\n", __func__, __LINE__, vap->bridge_name);
@@ -10091,6 +10401,7 @@ int wifi_drv_set_operstate(void *priv, int state)
         interface->u.sta.sta_sock_fd = sock_fd;
     }
 
+#endif
     interface->bridge_configured = true;
     interface->vap_configured = true;
     wifi_hal_info_print("%s:%d: Exit, interface:%s bridge:%s driver configured for 802.11\n",
@@ -10215,6 +10526,13 @@ void* wifi_drv_init(struct hostapd_data *hapd, struct wpa_init_params *params)
         radio->index, interface->name, vap->vap_index);
 
     //drv = (wifi_driver_data_t *)&radio->driver_data;
+
+#ifdef EAPOL_OVER_NL
+    if (nl80211_register_bss_frames(interface) != 0) {
+        wifi_hal_error_print("%s:%d: Failed to register for bss frames\n", __func__, __LINE__);
+        return -1;
+    }
+#endif
 
     return params->global_priv;
 }

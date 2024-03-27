@@ -48,6 +48,11 @@ librdk_wifihal_la_CPPFLAGS += -I$(top_srcdir)/../platform/broadcom
 librdk_wifihal_la_SOURCES += ../platform/broadcom/platform.c
 endif
 
+if VNTXER5_PORT
+librdk_wifihal_la_CPPFLAGS += -I$(top_srcdir)/../platform/qualcomm
+librdk_wifihal_la_SOURCES += ../platform/qualcomm/platform_xer5.c
+endif
+
 if TCXB8_PORT
 librdk_wifihal_la_CPPFLAGS += -I$(top_srcdir)/../platform/broadcom
 librdk_wifihal_la_SOURCES += ../platform/broadcom/platform.c
