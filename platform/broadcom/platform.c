@@ -21,6 +21,7 @@
 #define BUFFER_LENGTH_WIFIDB 256
 #define BUFLEN_128  128
 #define BUFLEN_256 256
+#define WIFI_BLASTER_DEFAULT_PKTSIZE 1470
 
 typedef struct wl_runtime_params {
     char *param_name;
@@ -2025,11 +2026,31 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
     stats->cli_RxRetries = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES]);
     stats->cli_RxErrors = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS]);
 
-    /* Assume the default packet size for wifi blaster is 1470 */
-    if ((stats->cli_BytesSent / 1470) >= stats->cli_PacketsSent) {
-        stats->cli_DataFramesSentAck = (stats->cli_BytesSent / 1470) -
-            stats->cli_DataFramesSentNoAck;
+    wifi_hal_dbg_print("%s:%d cli_DataFramesSentAck: %lu cli_DataFramesSentNoAck: %lu cli_PacketsSent: %lu cli_BytesSent: %lu\n", __func__, __LINE__, 
+            stats->cli_DataFramesSentAck, stats->cli_DataFramesSentNoAck,
+           stats->cli_PacketsSent, stats->cli_BytesSent);
+
+    /*
+     * Assume the default packet size for wifi blaster is 1470
+     * Sometimes when the AP is just up, the cli_BytesSent
+     * is very low as just a couple of frames have been sent and not real data.
+     * In this case (cli_BytesSent / WIFI_BLASTER_DEFAULT_PKTSIZE)
+     * will be 1 or 2 or another low value which is in fact lower than
+     * cli_PacketsSent.
+     */
+
+    stats->cli_DataFramesSentNoAck = stats->cli_FailedRetransCount;
+    if (((stats->cli_BytesSent / WIFI_BLASTER_DEFAULT_PKTSIZE) < stats->cli_PacketsSent)) {
+        stats->cli_DataFramesSentAck = stats->cli_PacketsSent - stats->cli_DataFramesSentNoAck;
+    } else {
+        stats->cli_DataFramesSentAck = (stats->cli_BytesSent / WIFI_BLASTER_DEFAULT_PKTSIZE) -
+                          stats->cli_DataFramesSentNoAck;
     }
+    stats->cli_PacketsSent = stats->cli_DataFramesSentAck + stats->cli_DataFramesSentNoAck;
+
+    wifi_hal_dbg_print("%s:%d cli_DataFramesSentAck: %lu cli_DataFramesSentNoAck: %lu cli_PacketsSent: %lu cli_BytesSent: %lu\n", __func__, __LINE__, 
+            stats->cli_DataFramesSentAck, stats->cli_DataFramesSentNoAck,
+            stats->cli_PacketsSent, stats->cli_BytesSent);
 
     return NL_SKIP;
 }
