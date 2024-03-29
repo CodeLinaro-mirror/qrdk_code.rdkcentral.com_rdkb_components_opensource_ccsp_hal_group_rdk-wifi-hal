@@ -377,6 +377,18 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
     platform_set_eht(index, (operationParam->variant & WIFI_80211_VARIANT_BE) ? true : false);
 #endif
 
+    snprintf(param_name, sizeof(param_name), "wl%d_reg_mode", index);
+    if (operationParam->DfsEnabled) {
+        set_string_nvram_param(param_name, "h");
+    } else {
+        set_string_nvram_param(param_name, "d");
+    }
+
+    if (radio->oper_param.DfsEnabled != operationParam->DfsEnabled) {
+        /* sometimes spectrum management is not enabled by nvram */
+        enable_spect_management(index, operationParam->DfsEnabled);
+    }
+
     return 0;
 }
 
@@ -438,18 +450,6 @@ int platform_post_init(wifi_vap_info_map_t *vap_map)
                 wifi_hal_error_print("%s:%d: vap_map NULL for radio_index:%d\r\n", __func__, __LINE__, i);
             }
         }
-    }
-
-    snprintf(param_name, sizeof(param_name), "wl%d_reg_mode", index);
-    if (operationParam->DfsEnabled) {
-        set_string_nvram_param(param_name, "h");
-    } else {
-        set_string_nvram_param(param_name, "d");
-    }
-
-    if (radio->oper_param.DfsEnabled != operationParam->DfsEnabled) {
-        /* sometimes spectrum management is not enabled by nvram */
-        enable_spect_management(index, operationParam->DfsEnabled);
     }
 
     return 0;
