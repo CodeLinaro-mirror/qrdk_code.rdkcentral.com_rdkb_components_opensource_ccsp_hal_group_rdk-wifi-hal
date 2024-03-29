@@ -91,7 +91,7 @@ int nl80211_send_and_recv(struct nl_msg *msg,
              int (*valid_finish_handler)(struct nl_msg *, void *),
              void *valid_finish_data);
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
 struct phy_info_arg {
     u16 *num_modes;
     struct hostapd_hw_modes *modes;
@@ -2828,6 +2828,10 @@ static wifi_netlink_thread_info_t *create_nl80211_socket()
         return NULL;
     }
 
+    nl_socket_set_nonblocking((struct nl_sock *)netlink_info->nl);
+    /* after timeout seq numbers are not valid */
+    nl_socket_disable_seq_check((struct nl_sock *)netlink_info->nl);
+
     return netlink_info;
 }
 
@@ -2852,6 +2856,40 @@ static void nl80211_nlmsg_clear(struct nl_msg *msg)
     }
 }
 
+static int nl80211_nlmsg_read(struct nl_sock *sock, struct nl_cb *cb)
+{
+    int ret;
+    const int one_fd = 1;
+    const int timeout_ms = 1000;
+    struct pollfd pfd = { .events = POLLIN };
+
+    pfd.fd = nl_socket_get_fd(sock);
+
+    while ((ret = poll(&pfd, one_fd, timeout_ms)) < 0 && errno == EINTR) {
+        wifi_hal_info_print("%s:%d: poll nl message interrupted, retry\n", __func__, __LINE__);
+    }
+
+    if (ret < 0) {
+        wifi_hal_error_print("%s:%d: failed to poll nl message, err %d (%s)\n", __func__, __LINE__,
+            errno, strerror(errno));
+        return -1;
+    }
+
+    if (ret == 0) {
+        wifi_hal_error_print("%s:%d: failed to poll nl message, timeout\n", __func__, __LINE__);
+        return -1;
+    }
+
+    ret = nl_recvmsgs(sock, cb);
+    if (ret < 0) {
+        wifi_hal_error_print("%s:%d: failed to receive nl message, err %d (%s)\n", __func__,
+            __LINE__, ret, nl_geterror(ret));
+        return -1;
+    }
+
+    return ret;
+}
+
 static int execute_send_and_recv(struct nl_cb *cb_ctx,
              struct nl_handle *nl_handle, struct nl_msg *msg,
              int (*valid_handler)(struct nl_msg *, void *),
@@ -2861,14 +2899,18 @@ static int execute_send_and_recv(struct nl_cb *cb_ctx,
 {
     struct nl_cb *cb;
     wifi_finish_data_t  *finish_arg;
-    int err = -ENOMEM, opt;
+    int err = -1, opt;
 
-    if (!msg)
-        return -ENOMEM;
+    if (!msg) {
+        wifi_hal_error_print("%s:%d: msg is null\n", __func__, __LINE__);
+        return -1;
+    }
 
     cb = nl_cb_clone(cb_ctx);
-    if (!cb)
+    if (!cb) {
+        wifi_hal_error_print("%s:%d: failed to clone nl cb\n", __func__, __LINE__);
         goto out;
+    }
 
     /* try to set NETLINK_EXT_ACK to 1, ignoring errors */
     opt = 1;
@@ -2881,8 +2923,11 @@ static int execute_send_and_recv(struct nl_cb *cb_ctx,
            NETLINK_CAP_ACK, &opt, sizeof(opt));
 
     err = nl_send_auto_complete((struct nl_sock *)nl_handle, msg);
-    if (err < 0)
+    if (err < 0) {
+        wifi_hal_error_print("%s:%d: failed to send nl message, err %d (%s)\n", __func__, __LINE__,
+            err, nl_geterror(err));
         goto out;
+    }
 
     err = 1;
 
@@ -2901,12 +2946,10 @@ static int execute_send_and_recv(struct nl_cb *cb_ctx,
     }
 
     while (err > 0) {
-        int res = nl_recvmsgs((struct nl_sock *)nl_handle, cb);
+        int res = nl80211_nlmsg_read((struct nl_sock *)nl_handle, cb);
         if (res < 0) {
-            wifi_hal_error_print("%s:%d:%s->nl_recvmsgs failed: %d\n", __func__, __LINE__, __func__, res);
-            if (res == -NLE_NOMEM) {
-                break;
-            }
+            wifi_hal_error_print("%s:%d: failed to read nl message\n", __func__, __LINE__);
+            break;
         }
     }
  out:
@@ -3857,7 +3900,7 @@ skip:   found = 0;
     return mode;
 }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
 static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
                  enum ieee80211_op_mode opmode,
                  struct nlattr **tb, struct nlattr **tb_flags)
@@ -4669,7 +4712,7 @@ static int phy_info_iftype(struct hostapd_hw_modes *mode,
 
     return NL_OK;
 }
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT
 
 static int phy_info_band(wifi_radio_info_t *radio, struct nlattr *nl_band)
 {
@@ -4781,9 +4824,9 @@ static int regulatory_domain_set_info_handler(struct nl_msg *msg, void *arg)
 static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
 {
     wifi_radio_info_t *radio;
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
     struct wpa_driver_capa *capa;
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT
     struct nlattr *tb[NL80211_ATTR_MAX + 1];
     struct genlmsghdr *gnlh;
     //unsigned int *cmd;
@@ -4862,7 +4905,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     if (tb[NL80211_ATTR_WIPHY_NAME]) {
         strcpy(radio->name, nla_get_string(tb[NL80211_ATTR_WIPHY_NAME]));
     }
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
     capa = &radio->driver_data.capa;
 
     if (tb[NL80211_ATTR_MAX_NUM_SCAN_SSIDS]) {
@@ -5371,7 +5414,7 @@ int interface_info_handler(struct nl_msg *msg, void *arg)
     return NL_SKIP;
 }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
 static int phy_info_rates_get_hw_features(struct hostapd_hw_modes *mode, struct nlattr *tb)
 {
     static struct nla_policy rate_policy[NL80211_BITRATE_ATTR_MAX + 1] = {
@@ -5414,7 +5457,7 @@ static int phy_info_rates_get_hw_features(struct hostapd_hw_modes *mode, struct 
 
     return NL_OK;
 }
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT
 
 static int phy_info_handler(struct nl_msg *msg, void *arg)
 {
@@ -5835,7 +5878,7 @@ int init_nl80211()
     for (i = 0; i < g_wifi_hal.num_radios; i++) {
         radio = &g_wifi_hal.radio_info[i];
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT)
+#if defined(CONFIG_HW_CAPABILITIES)
         if (radio->driver_data.auth_supported) {
             radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_SME;
         }
@@ -5883,7 +5926,7 @@ int init_nl80211()
         if (radio->driver_data.update_ft_ies_supported) {
             radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_UPDATE_FT_IES;
         }
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES
         // initialize the interface map
         radio->interface_map = hash_map_create();
 
@@ -6400,50 +6443,25 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
     csa_settings.freq_params.center_freq2 = 0;
     csa_settings.freq_params.bandwidth = bandwidth;
 
-    interface = hash_map_get_first(radio->interface_map);
+    wifi_hal_dbg_print("%s:%d chan_freq: %d center_freq: %d bandwidth: %d sec_chan_offset: %d\n",
+        __func__, __LINE__, freq, freq1, bandwidth, sec_chan_offset);
 
-    while (interface != NULL) {
-        if (interface->bss_started) {
-            wifi_hal_dbg_print("Switch channel on %s bandwidth:%d center_freq:%d chan_freq:%d sec_chan_offset:%d \n", interface->name, bandwidth, freq1, freq, sec_chan_offset);
-            pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-            hostapd_set_oper_centr_freq_seg1_idx(interface->u.ap.hapd.iconf, 0);
-            hostapd_set_oper_centr_freq_seg0_idx(interface->u.ap.hapd.iconf, seg0);
-            interface->u.ap.hapd.iface->conf->secondary_channel = sec_chan_offset;
-            interface->u.ap.hapd.iface->conf->channel = param->channel;
-            interface->u.ap.hapd.iface->freq = freq;
-
-            switch (param->channelWidth) {
-
-            case WIFI_CHANNELBANDWIDTH_80MHZ:
-                hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_80MHZ);
-                break;
-
-            case WIFI_CHANNELBANDWIDTH_160MHZ:
-                hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_160MHZ);
-                break;
-#ifdef CONFIG_IEEE80211BE
-            case WIFI_CHANNELBANDWIDTH_320MHZ:
-                hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_320MHZ);
-                break;
-#endif /* CONFIG_IEEE80211BE */
-            case WIFI_CHANNELBANDWIDTH_20MHZ:
-            case WIFI_CHANNELBANDWIDTH_40MHZ:
-            default:
-                hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
-                break;
-            }
-
-            ret = hostapd_switch_channel(&interface->u.ap.hapd, &csa_settings);
-            if (ret != 0) {
-                wifi_hal_error_print("%s:%d: failed to switch channel, ret=%d\n", __func__,
-                    __LINE__, ret);
-            }
-            pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-#ifndef CMXB7_PORT
-            break;
-#endif
+    hash_map_foreach(radio->interface_map, interface) {
+        if (!interface->bss_started) {
+            continue;
         }
-        interface = hash_map_get_next(radio->interface_map, interface);
+
+        wifi_hal_dbg_print("%s:%d interface: %s switch channel to %d\n", __func__, __LINE__,
+            interface->name, param->channel);
+
+        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+        ret = hostapd_switch_channel(&interface->u.ap.hapd, &csa_settings);
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+        if (ret != 0) {
+            wifi_hal_error_print("%s:%d interface: %s failed to switch channel to %d, error: %d\n",
+                __func__, __LINE__, interface->name, param->channel, ret);
+        }
     }
 
     return 0;
@@ -10803,7 +10821,7 @@ fail:
     return ret;
 }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
 static int cw2ecw(unsigned int cw)
 {
     int bit;
@@ -11671,12 +11689,12 @@ static int nl80211_set_regulatory_flags(struct phy_info_arg *results)
 
     return nl80211_send_and_recv(msg, nl80211_get_reg, results, NULL, NULL);
 }
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT
 
 struct hostapd_hw_modes *
 wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_domain)
 {
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
     struct nl_msg *msg; 
     struct phy_info_arg result = {
         .num_modes = num_modes,
@@ -11731,7 +11749,7 @@ wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_dom
         nl80211_dump_chan_list(modes, *num_modes);
         return modes;
     }
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT
     return NULL;
 }
 
@@ -14058,7 +14076,6 @@ int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int 
     return RETURN_OK;
 }
 
-#ifdef CONFIG_VENDOR_COMMANDS
 int wifi_drv_get_aid(void *priv, u16 *aid, const u8 *addr)
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
@@ -14083,6 +14100,7 @@ int wifi_drv_free_aid(void *priv, u16 *aid)
     }
 }
 
+#ifdef CONFIG_VENDOR_COMMANDS
 int wifi_drv_sync_done(void* priv)
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
@@ -14509,9 +14527,9 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .update_connect_params = wifi_drv_update_connection_params,
     .send_external_auth_status = wifi_drv_send_external_auth_status,
     .set_4addr_mode = wifi_drv_set_4addr_mode,
-#ifdef CONFIG_VENDOR_COMMANDS
     .get_aid = wifi_drv_get_aid,
     .free_aid = wifi_drv_free_aid,
+#ifdef CONFIG_VENDOR_COMMANDS
 #ifdef CONFIG_USE_HOSTAP_BTM_PATCH
     /* RRM/BTM support*/
     .get_vap_measurements = wifi_drv_get_vap_measurements,

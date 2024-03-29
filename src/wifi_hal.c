@@ -279,7 +279,7 @@ INT wifi_hal_init()
         return RETURN_ERR;
     }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
     for (i = 0; i < g_wifi_hal.num_radios; i++) {
         wifi_interface_info_t *interface;
         radio = get_radio_by_rdk_index(i);
@@ -294,7 +294,7 @@ INT wifi_hal_init()
             interface = hash_map_get_next(radio->interface_map, interface);
         }
     }
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT
 
     if ((get_radio_caps_fn = get_platform_get_radio_caps_fn()) != NULL) {
         wifi_hal_dbg_print("%s:%d: get platform radio capabilities\n", __func__, __LINE__);
@@ -482,6 +482,7 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
     wifi_interface_info_t *primary_interface = NULL;
     wifi_radio_operationParam_t old_operationParam;
     platform_set_radio_pre_init_t set_radio_pre_init_fn;
+    bool is_channel_changed;
 
 #ifdef CMXB7_PORT
     int dfs_start_chan = 52, dfs_end_chan = 144;
@@ -633,20 +634,22 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
     }
 #endif
 
-    if ( radio->configured && radio->oper_param.enable && (radio->oper_param.channel != operationParam->channel || radio->oper_param.channelWidth != operationParam->channelWidth || radio->oper_param.DfsEnabled != operationParam->DfsEnabled ) ) {
+    if (radio->oper_param.DfsEnabled != operationParam->DfsEnabled) {
+        platform_set_dfs_t platform_set_dfs_fn = get_platform_dfs_set_fn();
+
+        if (platform_set_dfs_fn != NULL) {
+            platform_set_dfs_fn(index, operationParam);
+        }
+    }
+
+    is_channel_changed = radio->oper_param.channel != operationParam->channel ||
+        radio->oper_param.channelWidth != operationParam->channelWidth;
+    if (radio->configured && radio->oper_param.enable && is_channel_changed) {
         radio->oper_param.channel = operationParam->channel;
         radio->oper_param.op_class = operationParam->op_class;
         radio->oper_param.channelWidth = operationParam->channelWidth;
         radio->oper_param.autoChannelEnabled = operationParam->autoChannelEnabled;
         radio->oper_param.DfsEnabledBootup = operationParam->DfsEnabledBootup;
-
-        if (radio->oper_param.DfsEnabled != operationParam->DfsEnabled) {
-            platform_set_dfs_t platform_set_dfs_fn = get_platform_dfs_set_fn();
-
-            if (platform_set_dfs_fn != NULL && platform_set_dfs_fn(index, operationParam) != RETURN_ERR) {
-                radio->oper_param.DfsEnabled = operationParam->DfsEnabled;
-            }
-        }
 
 #ifdef CMXB7_PORT
         if( ((radio->oper_param.band == WIFI_FREQUENCY_5_BAND) || (radio->oper_param.band == WIFI_FREQUENCY_5L_BAND) || (radio->oper_param.band == WIFI_FREQUENCY_5H_BAND))) {
@@ -686,11 +689,13 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         }
 #endif
         if (memcmp((unsigned char *)&radio->oper_param, (unsigned char *)operationParam, sizeof(wifi_radio_operationParam_t)) == 0) {
-            wifi_hal_dbg_print("%s:%d: Switch channel on radio index:%d\n", __func__, __LINE__, index);
-            update_hostap_config_params(radio);
-            if (nl80211_switch_channel(radio) == -1) {
-                wifi_hal_error_print("%s:%d: Error switching channel\n", __func__, __LINE__);
-                goto reload_config;
+            if (is_channel_changed) {
+                wifi_hal_dbg_print("%s:%d: Switch channel on radio index:%d\n", __func__, __LINE__,
+                    index);
+                if (nl80211_switch_channel(radio) == -1) {
+                    wifi_hal_error_print("%s:%d: Error switching channel\n", __func__, __LINE__);
+                    goto reload_config;
+                }
             }
             goto Exit;
         }
