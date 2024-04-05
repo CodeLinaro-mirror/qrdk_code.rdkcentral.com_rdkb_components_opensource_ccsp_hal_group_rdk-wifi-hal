@@ -448,6 +448,9 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 {
     char test_ip[45];
     struct in_addr ipaddr;
+#ifdef CONFIG_IPV6
+    struct in6_addr ipaddrv6;
+#endif
 
     conf->ieee802_1x = 0;
     conf->wpa_key_mgmt = 0;
@@ -669,7 +672,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             conf->radius->auth_servers[0].addr.u.v4 = sec->u.radius.ip;
         }
 #ifdef CONFIG_IPV6
-        else (inet_ntop(AF_INET6, &sec->u.radius.ip, test_ip, sizeof(test_ip))) {
+        else if(inet_ntop(AF_INET6, &sec->u.radius.ip, test_ip, sizeof(test_ip))) {
             conf->radius->auth_servers[0].addr.af = AF_INET6;
             conf->radius->auth_servers[0].addr.u.v6 = sec->u.radius.ip;
         }
@@ -680,9 +683,9 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             conf->radius->auth_servers[0].addr.u.v4 = ipaddr;
         }
 #ifdef CONFIG_IPV6
-        else (inet_pton(AF_INET6, (const char *)sec->u.radius.ip, &ipaddr)) {
+        else if(inet_pton(AF_INET6, (const char *)sec->u.radius.ip, &ipaddrv6)) {
             conf->radius->auth_servers[0].addr.af = AF_INET6;
-            conf->radius->auth_servers[0].addr.u.v6 = ipaddr;
+            conf->radius->auth_servers[0].addr.u.v6 = ipaddrv6;
         }
 #endif //CONFIG_IPV6
 #endif //WIFI_HAL_VERSION_3_PHASE2
@@ -698,7 +701,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             conf->radius->auth_servers[1].addr.u.v4 = sec->u.radius.s_ip;
         }
 #ifdef CONFIG_IPV6
-        else (inet_ntop(AF_INET6, &sec->u.radius.s_ip, test_ip, sizeof(test_ip))) {
+        else if(inet_ntop(AF_INET6, &sec->u.radius.s_ip, test_ip, sizeof(test_ip))) {
             conf->radius->auth_servers[1].addr.af = AF_INET6;
             conf->radius->auth_servers[1].addr.u.v6 = sec->u.radius.s_ip;
         }
@@ -709,9 +712,9 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             conf->radius->auth_servers[1].addr.u.v4 = ipaddr;
         }
 #ifdef CONFIG_IPV6
-        else (inet_pton(AF_INET6, (const char *)&sec->u.radius.s_ip, &ipaddr)) {
+        else if(inet_pton(AF_INET6, (const char *)&sec->u.radius.s_ip, &ipaddrv6)) {
             conf->radius->auth_servers[1].addr.af = AF_INET6;
-            conf->radius->auth_servers[1].addr.u.v6 = ipaddr;
+            conf->radius->auth_servers[1].addr.u.v6 = ipaddrv6;
         }
 #endif //CONFIG_IPV6
 #endif //WIFI_HAL_VERSION_3_PHASE2
@@ -729,13 +732,11 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             if (inet_pton(AF_INET, test_ip, &ipaddr)) {
                 conf->radius_das_client_addr.af = AF_INET;
                 conf->radius_das_client_addr.u.v4 = ipaddr;
-                wifi_hal_info_print("setting dasip in IPV4 %s\n",test_ip);
             }
 #ifdef CONFIG_IPV6
-            if (inet_pton(AF_INET6, test_ip,&ipaddr )) {
+            if (inet_pton(AF_INET6, test_ip,&ipaddrv6 )) {
                 conf->radius_das_client_addr.af = AF_INET6;
-                conf->radius_das_client_addr.u.v6 = ipaddr;
-                wifi_hal_info_print(" setting dasip in IPV6 %s\n",test_ip);
+                conf->radius_das_client_addr.u.v6 = ipaddrv6;
             }
 #endif //CONFIG_IPV6
         }
