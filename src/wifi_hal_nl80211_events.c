@@ -972,6 +972,22 @@ void _wlan_wifi_parse_csi_matrix(const int Data[788], int output_CSI_matrix_data
     }
 }
 
+#ifdef CMXB7_PORT
+/* Input:  two concatenated signed 12 bit numbers
+ * Output: two concatenated signed 16 bit numbers */
+uint32_t _sign_extend_2x12_to_2x16(unsigned in_12_bit_numbers)
+{
+        int16_t num1 = (in_12_bit_numbers >> 0) & 0x000FFF;
+        int16_t num2 = (in_12_bit_numbers >> 12) & 0x000FFF;
+
+        /* sign extend 12 to 16 */
+        num1 <<= 4; num1 >>= 4;
+        num2 <<= 4; num2 >>= 4;
+
+        return (uint16_t)num1 | ((uint16_t)num2 << 16);
+}
+#endif
+
 static int _wlan_wifi_drv_to_hal_csi_data(wifi_csi_data_t *hal_csi, wifi_drv_csi_data_t *drv_csi)
 {
     unsigned i, j, k, z = 0;
@@ -1013,7 +1029,11 @@ static int _wlan_wifi_drv_to_hal_csi_data(wifi_csi_data_t *hal_csi, wifi_drv_csi
         for(j = 0; j < min(MAX_NR, WIFI_DRV_MAX_NR_B0); j++) {
             for(k = 0; k < min(MAX_NC, WIFI_DRV_MAX_NC); k++) {
                 int index = (i*csi_matrix_size[0]*csi_matrix_size[1]) + (j * csi_matrix_size[0]) + k;
+#ifdef CMXB7_PORT
+                hal_csi->csi_matrix[i][j][k] = _sign_extend_2x12_to_2x16(csi_matrix[index]);
+#else
                 hal_csi->csi_matrix[i][j][k] = (UINT)csi_matrix[index];
+#endif
             }
         }
     }
