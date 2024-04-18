@@ -28,6 +28,7 @@
 #define RADIO_PREFIX "wifi"
 #define MAX_NUM_RADIOS 2
 #define OUI_QCA "0x001374"
+#define RETRY_LIMIT 7
 
 typedef enum radio_band {
     radio_2g = 0,
@@ -973,5 +974,20 @@ int platform_set_neighbor_report(uint index, uint add, mac_address_t mac)
 
 int wifi_setApRetrylimit(void *priv)
 {
+    if (priv == NULL) {
+        wifi_hal_error_print("%s:%d:error couldn't find primary interface\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    wifi_interface_info_t *interface = (wifi_interface_info_t *) priv;
+    wifi_vap_index_t retry_vap_index = interface->vap_info.vap_index;
+    int res = -1;
+
+    res = wifi_setApRetryLimit(retry_vap_index, RETRY_LIMIT);
+
+    if (res) {
+        wifi_hal_dbg_print("%s:%d: AP_RETRY_LIMIT failed:%d", __func__, __LINE__, res);
+    }
+
     return 0;
 }
