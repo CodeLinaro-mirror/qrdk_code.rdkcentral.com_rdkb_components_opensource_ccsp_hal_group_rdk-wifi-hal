@@ -3,7 +3,7 @@
 #include "wifi_hal_priv.h"
 #include "secure_wrapper.h"
 #include "wlcsm_lib_api.h"
-
+#include "rdkconfig.h"
 #define BUFFER_LENGTH_WIFIDB 256
 #define BUFLEN_128  128
 
@@ -20,25 +20,20 @@ static int get_default_encrypted_password (char* password) {
     }
 
     const char* default_pwd_encrypted_key = "onewifidefaultcred";
-    FILE* fp = NULL;
-    char default_decrypted_pwd[128] = {0};
-    char *result = NULL;
-
-    fp = v_secure_popen("r", "/usr/bin/GetConfigFile %s stdout", default_pwd_encrypted_key);
-    if (NULL == fp) {
-         wifi_hal_error_print("%s:%d Failed to read GetConfigFile \n", __func__, __LINE__);
-         return -1;
-    }
-
-    if ((result = fgets(default_decrypted_pwd, sizeof(default_decrypted_pwd), fp)) == NULL) {
-        wifi_hal_error_print("%s:%d Failed to read encrypted password \n",__func__, __LINE__);
-        v_secure_pclose(fp);
+    uint8_t    *encrypted_key=NULL;
+    size_t encrypted_keysize;
+    if(rdkconfig_get(&encrypted_key, &encrypted_keysize, default_pwd_encrypted_key))
+    {
+        wifi_hal_error_print("%s:%d Extraction failure for onewifi value \r\n", __func__, __LINE__);
         return -1;
     }
 
-    v_secure_pclose(fp);
-    //copy password.
-    strncpy(password, default_decrypted_pwd, strlen(default_decrypted_pwd) + 1);
+    strncpy(password, (const char*)encrypted_key, BUFLEN_128 - 1);
+    password[BUFLEN_128 - 1] = '\0';
+
+    if(rdkconfig_free(&encrypted_key, encrypted_keysize)  == RDKCONFIG_FAIL) {
+        wifi_hal_info_print("%s:%d Memory deallocation for onewifi value failed \r\n", __func__, __LINE__);
+    }
     return 0;
 }
 
@@ -51,25 +46,20 @@ static int get_default_encrypted_ssid (char* ssid) {
     }
 
     const char* default_ssid_encrypted_key = "onewifidefaultssid";
-    FILE* fp = NULL;
-    char default_decrypted_ssid[128] = {0};
-    char *result = NULL;
-
-    fp = v_secure_popen("r", "/usr/bin/GetConfigFile %s stdout", default_ssid_encrypted_key);
-    if (NULL == fp) {
-         wifi_hal_error_print("%s:%d Failed to read GetConfigFile \n", __func__, __LINE__);
-         return -1;
-    }
-
-    if ((result = fgets(default_decrypted_ssid, sizeof(default_decrypted_ssid), fp)) == NULL) {
-        wifi_hal_error_print("%s:%d Failed to read encrypted ssid \n",__func__, __LINE__);
-        v_secure_pclose(fp);
+    uint8_t    *ssid_key=NULL;
+    size_t ssid_keysize;
+    if(rdkconfig_get(&ssid_key, &ssid_keysize, default_ssid_encrypted_key))
+    {
+        wifi_hal_error_print("%s:%d Extraction failure for onewifi value \r\n", __func__, __LINE__);
         return -1;
     }
 
-    v_secure_pclose(fp);
-    //copy ssid.
-    strncpy(ssid, default_decrypted_ssid, strlen(default_decrypted_ssid) + 1);
+    strncpy(ssid, (const char*)ssid_key, BUFLEN_128 -1);
+    ssid[BUFLEN_128 - 1] = '\0';
+
+    if(rdkconfig_free(&ssid_key, ssid_keysize)  == RDKCONFIG_FAIL) {
+        wifi_hal_info_print("%s:%d Memory deallocation for onewifi value failed \r\n", __func__, __LINE__);
+    }
     return 0;
 }
 

@@ -92,6 +92,7 @@ endif
 if XLE_PORT
 librdk_wifihal_la_CPPFLAGS += -I$(top_srcdir)/../platform/xle
 librdk_wifihal_la_SOURCES += ../platform/xle/platform_xle.c
+librdk_wifihal_la_LDFLAGS += -lrdkconfig
 endif
 
 if SKYSR213_PORT
