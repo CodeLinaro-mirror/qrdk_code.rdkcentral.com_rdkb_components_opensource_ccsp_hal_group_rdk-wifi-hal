@@ -317,8 +317,8 @@ static radio_interface_mapping_t l_radio_interface_map[] = {
 #endif
 
 #if defined(SCXER10_PORT) 
-    { 2, 0, "radio1", "wl0"},
-    { 1, 1, "radio2", "wl1"},
+    { 1, 0, "radio1", "wl0"},
+    { 2, 1, "radio2", "wl1"},
     { 0, 2, "radio3", "wl2"},
 #endif
   
