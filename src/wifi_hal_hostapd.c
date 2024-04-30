@@ -480,6 +480,9 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             break;
         case wifi_security_mode_wpa3_personal:
             conf->wpa_key_mgmt = WPA_KEY_MGMT_SAE;
+#ifdef CONFIG_IEEE80211BE
+            conf->wpa_key_mgmt |= WPA_KEY_MGMT_SAE_EXT_KEY;
+#endif
             conf->auth_algs = WPA_AUTH_ALG_SAE;
 #if HOSTAPD_VERSION >= 210 //2.10
             if (is_wifi_hal_6g_radio_from_interfacename(conf->iface) == true) {
@@ -487,7 +490,11 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
                 wifi_hal_info_print("%s:%d: interface_name:%s sae_pwe:%d\n",
                        __func__, __LINE__, conf->iface, conf->sae_pwe);
             } else {
+#ifdef CONFIG_IEEE80211BE
+                conf->sae_pwe = 1;
+#else
                 conf->sae_pwe = 0;
+#endif /* CONFIG_IEEE80211BE */
             }
 #endif
             break;
@@ -499,9 +506,16 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             break;
         case wifi_security_mode_wpa3_transition:
             conf->wpa_key_mgmt = WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_SAE;
+#ifdef CONFIG_IEEE80211BE
+            conf->wpa_key_mgmt |= WPA_KEY_MGMT_SAE_EXT_KEY;
+#endif
             conf->auth_algs = WPA_AUTH_ALG_SAE | WPA_AUTH_ALG_SHARED | WPA_AUTH_ALG_OPEN;
 #if HOSTAPD_VERSION >= 210 //2.10
+#ifdef CONFIG_IEEE80211BE
+            conf->sae_pwe = 2;
+#else
             conf->sae_pwe = 0;
+#endif /* CONFIG_IEEE80211BE*/
 #endif
             break;
         default:
@@ -512,11 +526,11 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 #ifdef CONFIG_SAE
     if (conf->wpa_key_mgmt & WPA_KEY_MGMT_SAE) {
         if (conf->sae_groups == NULL) {
-            conf->sae_groups = (int *) os_malloc(sizeof(int) * 4);
+            conf->sae_groups = (int *) os_malloc(sizeof(int) * 3);
             conf->sae_groups[0] = 19;
             conf->sae_groups[1] = 20;
             conf->sae_groups[2] = 21;
-            conf->sae_groups[3] = 0;
+            //conf->sae_groups[3] = 0;
         }
     }
 #endif
@@ -600,7 +614,11 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             break;
 
         case wifi_encryption_aes:
+#ifdef CONFIG_IEEE80211BE
+            conf->wpa_pairwise = wpa_parse_cipher("CCMP GCMP-256");
+#else
             conf->wpa_pairwise = wpa_parse_cipher("CCMP");
+#endif
             break;
 
         case wifi_encryption_aes_tkip:
@@ -810,7 +828,6 @@ void wps_enum_to_string(unsigned int methods, char *str, int len) {
 int update_hostap_bss(wifi_interface_info_t *interface)
 {
     struct hostapd_bss_config   *conf;
-    //struct hostapd_data     *hapd;
     wifi_vap_info_t *vap;
     wifi_radio_info_t *radio;
     mac_addr_str_t  mac_str;
@@ -823,7 +840,10 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     radio = get_radio_by_rdk_index(vap->radio_index);
     op_param = &radio->oper_param;
 
-    //hapd = &interface->u.ap.hapd;
+#ifdef CONFIG_IEEE80211BE
+    struct hostapd_data     *hapd;
+    hapd = &interface->u.ap.hapd;
+#endif /* CONFIG_IEEE80211BE */
     conf = &interface->u.ap.conf;
 
     strcpy(conf->iface, interface->name);
@@ -857,6 +877,20 @@ int update_hostap_bss(wifi_interface_info_t *interface)
 
     conf->isolate = vap->u.bss_info.isolation;
     wifi_hal_dbg_print("%s:%d: AP isolate:%d \r\n", __func__, __LINE__, conf->isolate);
+#ifdef CONFIG_IEEE80211BE
+    /* TODO: add correct way to configure MLD. These changes are done only
+     * for testing wifi-7 single-link connection */
+    if(!conf->mld_ap) {
+        static u8 mld_id = 0;
+        conf->mld_ap = 1;
+        conf->mld_id = ++mld_id;
+        mac_addr_str_t sta_mac_str;
+        os_memcpy(hapd->mld_addr, hapd->own_addr, ETH_ALEN);
+        os_memcpy(conf->mld_addr, hapd->own_addr, ETH_ALEN);
+        wifi_hal_dbg_print("%s:%d: mlo vap: %s - mld_ap:1 mld_id:%d mld_addr:%s \r\n", __func__, __LINE__,
+	                   interface->name, conf->mld_id, to_mac_str(conf->mld_addr, sta_mac_str));
+    }
+#endif /* CONFIG_IEEE80211BE */
 
     conf->wps_state = vap->u.bss_info.wps.enable ? WPS_STATE_CONFIGURED : 0;
     switch (radio->oper_param.band) {
@@ -1367,15 +1401,15 @@ int update_hostap_iface(wifi_interface_info_t *interface)
             freq1 = cf1 - 70;
             iface->conf->secondary_channel = (abs(iface->freq - freq1) / 20) % 2 == 0 ? 1 : -1;
             break;
-
+#ifdef CONFIG_IEEE80211BE
+        case WIFI_CHANNELBANDWIDTH_320MHZ:
+            cf1 = get_bw320_center_freq(param, country);
+            freq1 = cf1 - 150; //from calculate_chan_offset
+            iface->conf->secondary_channel = (abs(iface->freq - freq1) / 20) % 2 == 0 ? 1 : -1;
+            break;
+#endif /* CONFIG_IEEE80211BE */
         case WIFI_CHANNELBANDWIDTH_80_80MHZ:
             break;
-#ifdef FEATURE_IEEE80211BE
-        /*
-            TODO: Need to add a rule for 320MHz
-        */
-#endif
-
         default:
             break;
     }
@@ -1391,12 +1425,6 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         dl_list_init(&iface->sta_seen);
         interface->u.ap.iface_initialized = true;
     }
-#ifdef FEATURE_IEEE80211BE    
-    /*
-        TODO: we need to check if some specific params should be set
-        for other platforms.
-    */
-#endif
 
 #if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     iface->drv_flags = radio->driver_data.capa.flags;
@@ -1500,8 +1528,6 @@ int update_hostap_interfaces(wifi_radio_info_t *radio)
     return RETURN_OK;
 }
 
-#ifdef FEATURE_IEEE80211BE
-#define COUNT_OF(x) (sizeof(x) / sizeof(x[0]))
 
 static void print_hw_variants_by_bitmask(uint32_t mask)
 {
@@ -1515,12 +1541,14 @@ static void print_hw_variants_by_bitmask(uint32_t mask)
         "WIFI_80211_VARIANT_AC",
         "WIFI_80211_VARIANT_AD",
         "WIFI_80211_VARIANT_AX",
-        "WIFI_80211_VARIANT_BE"
+#ifdef CONFIG_IEEE80211BE
+        "WIFI_80211_VARIANT_BE",
+#endif /* CONFIG_IEEE80211BE */
     };
 
-    for (size_t i = 0; i < COUNT_OF(wifi_mode_strings); i++) {
+    for (unsigned int i = 0; i < ARRAY_SIZE(wifi_mode_strings); i++) {
         if (mask & (1ul << i))
-            wifi_hal_dbg_print("WIFI HW MODE SET[%d]: %s\n", i, wifi_mode_strings[i]);
+            wifi_hal_dbg_print("WIFI HW MODE SET[%u]: %s\n", i, wifi_mode_strings[i]);
     }
 }
 
@@ -1534,19 +1562,20 @@ static void print_bw_variants_by_bitmask(uint32_t mask)
         "WIFI_CHANNELBANDWIDTH_80MHZ",
         "WIFI_CHANNELBANDWIDTH_160MHZ",
         "WIFI_CHANNELBANDWIDTH_80_80MHZ",
+#ifdef CONFIG_IEEE80211BE
         "WIFI_CHANNELBANDWIDTH_320MHZ",
+#endif /* CONFIG_IEEE80211BE */
     };
 
-    for (size_t i = 0; i < COUNT_OF(wifi_bw_strings); i++) {
+    for (unsigned int i = 0; i < ARRAY_SIZE(wifi_bw_strings); i++) {
         if (mask & (1ul << i))
-            wifi_hal_dbg_print("WIFI BW SET[%d]: %s\n", i, wifi_bw_strings[i]);
+            wifi_hal_dbg_print("WIFI BW SET[%u]: %s\n", i, wifi_bw_strings[i]);
     }
 }
-#endif
 
 int update_hostap_config_params(wifi_radio_info_t *radio)
 {
-    unsigned int bandwidth = 0;
+    unsigned int bandwidth;
     const int aCWmin = 4, aCWmax = 10;
     const struct hostapd_wmm_ac_params ac_bk = { aCWmin, aCWmax, 7, 0, 0 }; /* background traffic */
     const struct hostapd_wmm_ac_params ac_be = { aCWmin, aCWmax, 3, 0, 0 }; /* best effort traffic */
@@ -1629,11 +1658,12 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     iconf->ieee80211n = 0;
     iconf->ieee80211ac = 0;
     iconf->ieee80211ax = 0;
-#ifdef FEATURE_IEEE80211BE
+#ifdef CONFIG_IEEE80211BE
     iconf->ieee80211be = 0;
+#endif
+
     print_hw_variants_by_bitmask(param->variant);
     print_bw_variants_by_bitmask(param->channelWidth);
-#endif
 
     if (param->variant & WIFI_80211_VARIANT_B) {
         iconf->hw_mode = HOSTAPD_MODE_IEEE80211B;
@@ -1673,7 +1703,9 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
         if (param->band == WIFI_FREQUENCY_5_BAND) {
             iconf->hw_mode = HOSTAPD_MODE_IEEE80211A;
             iconf->ieee80211ac = 1;
-        } else {
+        } else if (param->band == WIFI_FREQUENCY_6_BAND) {
+            iconf->hw_mode = HOSTAPD_MODE_IEEE80211A;
+       } else {
             iconf->hw_mode = HOSTAPD_MODE_IEEE80211G;
         }
         iconf->ieee80211ax = 1;
@@ -1683,14 +1715,14 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     }
 
 
-#ifdef FEATURE_IEEE80211BE
-    bool is_ieee80211be = !(param->variant & ~WIFI_80211_VARIANT_BE) && (param->variant & WIFI_80211_VARIANT_BE);
+#ifdef CONFIG_IEEE80211BE
+//TODO:TESTME
+    bool is_ieee80211be = (param->variant & WIFI_80211_VARIANT_BE);
      if (is_ieee80211be) {
+        iconf->hw_mode = HOSTAPD_MODE_IEEE80211A;
         if (param->band == WIFI_FREQUENCY_5_BAND) {
-            iconf->hw_mode = HOSTAPD_MODE_IEEE80211A;
             iconf->ieee80211ac = 1;
-            //iconf->require_vht = 1;
-        } else {
+        } else if (param->band == WIFI_FREQUENCY_2_4_BAND) {
             iconf->hw_mode = HOSTAPD_MODE_IEEE80211G;
         }
         iconf->ieee80211ax = 1;
@@ -1698,16 +1730,9 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
         //iconf->require_he = 1;
         //iconf->require_eht = 1;
     }
-#endif
+#endif /* CONFIG_IEEE80211BE */
 
     switch (param->channelWidth) {
-    case WIFI_CHANNELBANDWIDTH_20MHZ:
-        break;
-
-    case WIFI_CHANNELBANDWIDTH_40MHZ:
-        bandwidth = CHANWIDTH_USE_HT;
-        break;
-
     case WIFI_CHANNELBANDWIDTH_80MHZ:
         bandwidth = CHANWIDTH_80MHZ;
         break;
@@ -1719,21 +1744,19 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     case WIFI_CHANNELBANDWIDTH_80_80MHZ:
         bandwidth = CHANWIDTH_80P80MHZ;
         break;
-#ifdef FEATURE_IEEE80211BE
+#ifdef CONFIG_IEEE80211BE
     case WIFI_CHANNELBANDWIDTH_320MHZ:
         bandwidth = CHANWIDTH_320MHZ;
         break;
-#endif
+#endif /* CONFIG_IEEE80211BE */
+    case WIFI_CHANNELBANDWIDTH_20MHZ:
+    case WIFI_CHANNELBANDWIDTH_40MHZ:
     default:
+        bandwidth = CHANWIDTH_USE_HT;
         break;
     }
 
-#ifdef CONFIG_IEEE80211AX       
-    if (iconf->ieee80211ax == 1) {
-        iconf->he_oper_chwidth = bandwidth;
-    }
-#endif
-    iconf->vht_oper_chwidth = bandwidth;
+    hostapd_set_oper_chwidth(iconf, bandwidth);
     
     iconf->vht_capab &= ~VHT_CAP_SUPP_CHAN_WIDTH_MASK;
     if (param->channelWidth == WIFI_CHANNELBANDWIDTH_160MHZ) {

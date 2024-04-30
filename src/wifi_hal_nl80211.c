@@ -5716,6 +5716,11 @@ static int nl80211_put_freq_params(struct nl_msg *msg, const struct hostapd_freq
         case 160:
             cw = NL80211_CHAN_WIDTH_160;
             break;
+#ifdef CONFIG_IEEE80211BE
+        case 320:
+            cw = NL80211_CHAN_WIDTH_320;
+            break;
+#endif /* CONFIG_IEEE80211BE */
         default:
             return -1;
         }
@@ -5794,16 +5799,15 @@ static int nl80211_fill_chandef(struct nl_msg *msg, wifi_radio_info_t *radio, wi
             width = NL80211_CHAN_WIDTH_160;
             freq1 = get_bw160_center_freq(param, country);
             break;
-
+#ifdef CONFIG_IEEE80211BE
+        case WIFI_CHANNELBANDWIDTH_320MHZ:
+            width = NL80211_CHAN_WIDTH_320;
+            freq1 = get_bw320_center_freq(param, country);
+            break;
+#endif /* CONFIG_IEEE80211BE */
         case WIFI_CHANNELBANDWIDTH_80_80MHZ:
             width = NL80211_CHAN_WIDTH_80P80;
             break;
-#ifdef FEATURE_IEEE80211BE
-        case WIFI_CHANNELBANDWIDTH_320MHZ:
-            width = NL80211_CHAN_WIDTH_320;
-            //freq1 = get_bw320_center_freq(param, country);
-            break;
-#endif
         default:
             width = NL80211_CHAN_WIDTH_20;
             break;
@@ -5860,7 +5864,12 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
         bandwidth = 160;
         freq1 = get_bw160_center_freq(param, country);
         break;
-
+#ifdef CONFIG_IEEE80211BE
+    case WIFI_CHANNELBANDWIDTH_320MHZ:
+        bandwidth = 320;
+        freq1 = get_bw320_center_freq(param, country);
+        break;
+#endif /* CONFIG_IEEE80211BE */
     default:
         bandwidth = 20;
         break;
@@ -5903,10 +5912,6 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
             interface->u.ap.hapd.iface->freq = freq;
 
             switch (param->channelWidth) {
-            case WIFI_CHANNELBANDWIDTH_20MHZ:
-            case WIFI_CHANNELBANDWIDTH_40MHZ:
-                hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
-                break;
 
             case WIFI_CHANNELBANDWIDTH_80MHZ:
                 hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_80MHZ);
@@ -5915,7 +5920,13 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
             case WIFI_CHANNELBANDWIDTH_160MHZ:
                 hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_160MHZ);
                 break;
-
+#ifdef CONFIG_IEEE80211BE
+            case WIFI_CHANNELBANDWIDTH_320MHZ:
+                hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_320MHZ);
+                break;
+#endif /* CONFIG_IEEE80211BE */
+            case WIFI_CHANNELBANDWIDTH_20MHZ:
+            case WIFI_CHANNELBANDWIDTH_40MHZ:
             default:
                 hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_USE_HT);
                 break;
@@ -8927,8 +8938,7 @@ int wifi_drv_flush(void *priv)
 
     interface = (wifi_interface_info_t *)priv;
 
-    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
-    wifi_hal_dbg_print("nl80211: flush -> DEL_STATION %s (all)", interface->name);
+    wifi_hal_dbg_print("%s:%d: nl80211: flush -> DEL_STATION %s (all) \n", __func__, __LINE__, interface->name);
 
     if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0,
                                     NL80211_CMD_DEL_STATION)) == NULL) {

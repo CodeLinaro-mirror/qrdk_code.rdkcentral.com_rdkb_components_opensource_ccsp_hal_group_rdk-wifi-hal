@@ -777,6 +777,10 @@ static char *channel_width_to_string_convert(wifi_channelBandwidth_t channelWidt
         return "80";
     case WIFI_CHANNELBANDWIDTH_160MHZ:
         return "160";
+#ifdef CONFIG_IEEE80211BE
+    case WIFI_CHANNELBANDWIDTH_320MHZ:
+        return "320";
+#endif /* CONFIG_IEEE80211BE */
     case WIFI_CHANNELBANDWIDTH_80_80MHZ:
     default:
         return NULL;
@@ -1850,7 +1854,9 @@ static int standard_to_str(uint32_t standard, char *buf, size_t buf_size)
         case RDK_VENDOR_NL80211_STANDARD_AC: std_str = "ac"; break;
         case RDK_VENDOR_NL80211_STANDARD_AD: std_str = "ad"; break;
         case RDK_VENDOR_NL80211_STANDARD_AX: std_str = "ax"; break;
+#ifdef CONFIG_IEEE80211BE
         case RDK_VENDOR_NL80211_STANDARD_BE: std_str = "be"; break;
+#endif /* CONFIG_IEEE80211BE */
         default: std_str = ""; break;
     }
 
@@ -1868,7 +1874,9 @@ static int bw_to_str(uint8_t bw, char *buf, size_t buf_size)
         case RDK_VENDOR_NL80211_CHAN_WIDTH_40: bw_str = "40"; break;
         case RDK_VENDOR_NL80211_CHAN_WIDTH_80: bw_str = "80"; break;
         case RDK_VENDOR_NL80211_CHAN_WIDTH_160: bw_str = "160"; break;
+#ifdef CONFIG_IEEE80211BE
         case RDK_VENDOR_NL80211_CHAN_WIDTH_320: bw_str = "320"; break;
+#endif /* CONFIG_IEEE80211BE */
         default: bw_str = ""; break;
     }
 

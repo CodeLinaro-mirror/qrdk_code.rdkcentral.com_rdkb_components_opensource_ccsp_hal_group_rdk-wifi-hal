@@ -1141,7 +1141,9 @@ static const wifi_enum_to_str_map_t wifi_variant_Map[] =
     {WIFI_80211_VARIANT_AC, "ac"},
     {WIFI_80211_VARIANT_AD, "ad"},
     {WIFI_80211_VARIANT_AX, "ax"},
+#ifdef CONFIG_IEEE80211BE
     {WIFI_80211_VARIANT_BE, "be"},
+#endif /* CONFIG_IEEE80211BE */
 };
 
 static const wifi_enum_to_str_map_t wifi_bandwidth_Map[] =
@@ -1151,7 +1153,9 @@ static const wifi_enum_to_str_map_t wifi_bandwidth_Map[] =
     {WIFI_CHANNELBANDWIDTH_80MHZ,    "80MHz" },
     {WIFI_CHANNELBANDWIDTH_160MHZ,   "160MHz" },
     {WIFI_CHANNELBANDWIDTH_80_80MHZ, "80+80MHz" },
+#ifdef CONFIG_IEEE80211BE
     {WIFI_CHANNELBANDWIDTH_320MHZ,   "320MHz" },
+#endif /* CONFIG_IEEE80211BE */
 };
 
 static const wifi_enum_to_str_map_t wifi_bitrate_Map[] =
@@ -1940,6 +1944,32 @@ int get_bw160_center_freq(wifi_radio_operationParam_t *param, const char *countr
 
     return freq;
 }
+
+#ifdef CONFIG_IEEE80211BE
+int get_bw320_center_freq(wifi_radio_operationParam_t *param, const char *country)
+{
+    int i, freq = -1;
+    const unsigned char *channels;
+    //center frequency index
+    static const unsigned char center_channels_6g[] = {31, 63, 95, 127, 159, 191};
+    static const unsigned int next_channel_start = 30;
+    const unsigned int num_channels = ARRAY_SZ(center_channels_6g);
+    channels = center_channels_6g;
+
+    for (i = 0; i < num_channels; i++) {
+        if (param->channel <= (channels[i] + next_channel_start)) {
+            freq = ieee80211_chan_to_freq(country, param->op_class, channels[i]);
+            break;
+        }
+    }
+
+    if (freq == -1) {
+        wifi_hal_error_print("%s:%d - channel %d is not allowed at 320MHz bandwidth\n", __func__, __LINE__, param->channel);
+    }
+
+    return freq;
+}
+#endif /* CONFIG_IEEE80211BE */
 
 void wifi_hal_print(wifi_hal_log_level_t level, const char *format, ...)
 {

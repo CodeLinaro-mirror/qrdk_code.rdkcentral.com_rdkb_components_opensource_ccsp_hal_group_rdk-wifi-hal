@@ -292,7 +292,9 @@ int validate_radio_operation_param(wifi_radio_operationParam_t *param)
     case WIFI_CHANNELBANDWIDTH_80_80MHZ:
         break;
     case WIFI_CHANNELBANDWIDTH_160MHZ:
+#ifdef CONFIG_IEEE80211BE
     case WIFI_CHANNELBANDWIDTH_320MHZ:
+#endif /* CONFIG_IEEE80211BE */
         if (((param->band == WIFI_FREQUENCY_5_BAND) || (param->band == WIFI_FREQUENCY_5L_BAND) || (param->band == WIFI_FREQUENCY_5H_BAND)) && (param->DfsEnabled == false)) {
             return RETURN_ERR;
         }
