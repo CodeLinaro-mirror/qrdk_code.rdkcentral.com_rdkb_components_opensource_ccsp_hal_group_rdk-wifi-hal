@@ -8191,7 +8191,9 @@ int wifi_drv_hapd_send_eapol(
     wifi_interface_info_t *interface;
     wifi_vap_info_t *vap;
     mac_addr_str_t mac_str;
-
+    int sock_fd;
+    struct sockaddr_ll sockaddr;
+    const char *ifname;
     interface = (wifi_interface_info_t *)priv;
     vap = &interface->vap_info;
 
@@ -8217,6 +8219,43 @@ int wifi_drv_hapd_send_eapol(
     if ((ret = send((vap->vap_mode == wifi_vap_mode_ap) ? interface->u.ap.br_sock_fd:interface->u.sta.sta_sock_fd,
             buff, data_len + sizeof(struct ieee8023_hdr), flags)) < 0) {
         wifi_hal_error_print("%s:%d: eapol send failed ret=%d\n", __func__, __LINE__,ret);
+
+        if (vap->vap_mode == wifi_vap_mode_ap) {
+            if (interface->u.ap.br_sock_fd != 0) {
+                close(interface->u.ap.br_sock_fd);
+                interface->u.ap.br_sock_fd = 0;
+            }
+        } else {
+            if (interface->u.sta.sta_sock_fd != 0) {
+                close(interface->u.sta.sta_sock_fd);
+                interface->u.sta.sta_sock_fd = 0;
+            }
+        }
+        sock_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_EAPOL));
+
+        if (sock_fd < 0) {
+            wifi_hal_error_print("%s:%d: Failed to open raw socket on bridge: %s\n", __func__, __LINE__, interface->vap_info.bridge_name);
+        } else {
+            ifname = (vap->vap_mode == wifi_vap_mode_ap) ? vap->bridge_name:interface->name;
+
+            memset(&sockaddr, 0, sizeof(struct sockaddr_ll));
+            sockaddr.sll_family   = AF_PACKET;
+            sockaddr.sll_protocol = htons(ETH_P_EAPOL);
+            sockaddr.sll_ifindex  = if_nametoindex(ifname);
+
+            if (bind(sock_fd, (struct sockaddr *)&sockaddr, sizeof(sockaddr)) < 0) {
+                wifi_hal_error_print("%s:%d: Error binding to interface, err:%d\n", __func__, __LINE__, errno);
+                close(sock_fd);
+                return -1;
+            } else { 
+                if (vap->vap_mode == wifi_vap_mode_ap) {
+                    interface->u.ap.br_sock_fd = sock_fd;
+                } else {
+                    interface->u.sta.sta_sock_fd = sock_fd;
+                }
+            }
+            wifi_hal_info_print("%s:%d: Socket for interface %s reopened successfully.\n", __func__, __LINE__, interface->name);
+        }
         return -1;
     }
 
