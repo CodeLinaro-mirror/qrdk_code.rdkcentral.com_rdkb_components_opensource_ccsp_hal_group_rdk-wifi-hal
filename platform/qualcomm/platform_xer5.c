@@ -30,6 +30,16 @@
 #define OUI_QCA "0x001374"
 #define RETRY_LIMIT 7
 
+#define WIFI_24G_MAC_ADDR_KEY "WiFi 2.4GHz MAC address"
+#define WIFI_50G_MAC_ADDR_KEY "WiFi 5.0GHz MAC address"
+#define DEFAULT_24G_SSID_KEY "Default 2.4 GHz SSID"
+#define DEFAULT_50G_SSID_KEY "Default 5.0 GHz SSID"
+#define DEFAULT_WIFI_PASSWORD_KEY "Default WIFI Password"
+#define DEFAULT_XHS_SSID_KEY "Default XHS SSID for 2.4GHZ and 5.0GHZ"
+#define DEFAULT_XHS_PASSWORD_KEY "Default XHS Password"
+#define MAX_DEFAULT_VALUE_SIZE 128
+#define FACTORY_DEFAULTS_FILE "/tmp/factory_nvram.data"
+
 typedef enum radio_band {
     radio_2g = 0,
     radio_5g,
@@ -238,6 +248,54 @@ vap_type vap_type_arr[10] = {
     is_wifi_hal_vap_mesh_backhaul,
     is_wifi_hal_vap_mesh_sta
 };
+
+static int read_from_factory_defaults(char *filename, char *key, char *value, int val_len)
+{
+    FILE *fp = NULL;
+    char buf[1024] = {0};
+    char *ptr = NULL;
+    int len;
+
+    memset(value, '\0', val_len);
+    if(access(filename, F_OK) == 0)
+    {
+        fp = fopen(filename, "r");
+    }
+    else
+    {
+        wifi_hal_error_print("%s:%d Factory file not found\n", __func__, __LINE__);
+        return -1;
+    }
+    while(!feof(fp))
+    {
+        memset(buf, '\0', sizeof(buf));
+        fgets(buf, sizeof(buf), fp);
+        if((ptr = strstr(buf, key)) != NULL)
+        {
+            break;
+        }
+    }
+    if(ptr == NULL)
+    {
+        fclose(fp);
+        wifi_hal_error_print("%s:%d Key %s not found in factory file\n", __func__, __LINE__, key);
+        return -1;
+    }
+    ptr += strlen(key);
+    while(*ptr != '\0' && (*ptr == ' ' || *ptr == ':' ))
+    {
+        ++ptr;
+    }
+    strncpy(value, ptr, val_len);
+    len = strlen(value)-1;
+    if(value[len] == '\n')
+    {
+        value[len] = '\0';
+    }
+    fclose(fp);
+
+    return 0;
+}
 
 int platform_pre_init()
 {
@@ -649,20 +707,64 @@ int nvram_get_current_security_mode(wifi_security_modes_t *security_mode,int vap
 
 int platform_get_keypassphrase_default(char *password, int vap_index)
 {
+    int ret = 0;
     char param [DEFAULT_CMD_SIZE] = {0};
+    char value[MAX_DEFAULT_VALUE_SIZE] = {0};
 
-    snprintf(param, DEFAULT_CMD_SIZE, "%s%d.password", VAP_PREFIX, vap_index);
-    syscfg_nvram_get(param, password, WIFI_AP_MAX_PASSPHRASE_LEN);
-    
+    if(is_wifi_hal_vap_private(vap_index))
+    {
+        ret = read_from_factory_defaults(FACTORY_DEFAULTS_FILE, DEFAULT_WIFI_PASSWORD_KEY,
+                                 value, sizeof(value));
+    }
+    else if(is_wifi_hal_vap_xhs(vap_index))
+    {
+        ret = read_from_factory_defaults(FACTORY_DEFAULTS_FILE, DEFAULT_XHS_PASSWORD_KEY,
+                                 value, sizeof(value));
+    }
+    else
+    {
+        snprintf(param, DEFAULT_CMD_SIZE, "%s%d.password", VAP_PREFIX, vap_index);
+        syscfg_nvram_get(param, password, WIFI_AP_MAX_PASSPHRASE_LEN);
+        return 0;
+    }
+    if(ret == -1)
+    {
+        wifi_hal_error_print("%s:%d Unable to get the default keypassphrase for vap Index %d\n",
+                                                                 __func__, __LINE__, vap_index);
+        return -1;
+    }
+    strcpy(password, value);
+
     return 0;
 }
 
 int platform_get_ssid_default(char *ssid, int vap_index)
 {
+    int ret = 0;
     char param [DEFAULT_CMD_SIZE] = {0};
+    char value[MAX_DEFAULT_VALUE_SIZE] = {0};
 
-    snprintf(param, DEFAULT_CMD_SIZE, "%s%d.ssid", VAP_PREFIX, vap_index);
-    syscfg_nvram_get(param, ssid, WIFI_AP_MAX_SSID_LEN);
+    if(is_wifi_hal_vap_private(vap_index))
+    {
+        ret = read_from_factory_defaults(FACTORY_DEFAULTS_FILE, DEFAULT_24G_SSID_KEY, value, sizeof(value));
+    }
+    else if(is_wifi_hal_vap_xhs(vap_index))
+    {
+        ret = read_from_factory_defaults(FACTORY_DEFAULTS_FILE, DEFAULT_XHS_SSID_KEY, value, sizeof(value));
+    }
+    else
+    {
+        snprintf(param, DEFAULT_CMD_SIZE, "%s%d.ssid", VAP_PREFIX, vap_index);
+        syscfg_nvram_get(param, ssid, WIFI_AP_MAX_SSID_LEN);
+        return 0;
+    }
+    if(ret == -1)
+    {
+        wifi_hal_error_print("%s:%d Unable to get the default SSID for vap Index %d\n",
+                                                                 __func__, __LINE__, vap_index);
+        return -1;
+    }
+    strcpy(ssid, value);
 
     return 0;
 }
