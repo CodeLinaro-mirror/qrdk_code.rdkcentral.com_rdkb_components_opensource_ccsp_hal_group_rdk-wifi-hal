@@ -997,6 +997,12 @@ int platform_set_txpower(void* priv, uint txpower)
     return 0;
 }
 
+int platform_set_offload_mode(void* priv, uint offload_mode)
+{
+    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
+    return RETURN_OK;
+}
+
 int platform_get_radius_key_default(char *radius_key)
 {   
     char nvram_name[NVRAM_NAME_SIZE];

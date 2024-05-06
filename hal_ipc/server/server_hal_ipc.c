@@ -120,6 +120,7 @@ static void hal_ipc_send_steering_event(UINT steeringgroupIndex, wifi_steering_e
         wifi_hal_error_print("%s:%d: Client input processor failed\n", __func__, __LINE__);
         return;
     }
+    wifi_hal_dbg_print("%s:%d: Steering event for apindex: %d and event type: %d for desc name %s: \n", __func__, __LINE__, event->apIndex, event->type, desc->name);
 
     if (rdk_hal_ipc_exec(node, desc) != 0) {
         wifi_hal_error_print("%s:%d: ipc  processor failed\n", __func__, __LINE__);

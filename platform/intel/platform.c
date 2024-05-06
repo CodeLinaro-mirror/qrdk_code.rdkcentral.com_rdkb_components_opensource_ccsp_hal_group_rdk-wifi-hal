@@ -989,6 +989,41 @@ int wifi_setApRetrylimit(void* priv)
     return res;
 }
 
+
+/* Set Broadcast probe request offload mode:
+    0 - offload ON (default)             | only necessary frames are forwared to user space
+    1 - turn of wildcard SSID offload    | only necessary frames + wildcards SSID's are forwared to user space
+    2 - offload OFF                      | all frames are forwarded to user space (may degrade performance in a busy environment)
+
+    The default mode (0) is preferable,
+    but in certain cases is is necessary to forward to the user space more broadcast probe requests for analysis
+    The desired mode (1) or (2) depends on customer's requirements.
+*/
+int platform_set_offload_mode(void* priv, uint offload_mode)
+{
+    int res = -1;
+    wifi_hal_dbg_print("%s:%d: send SET_PROBEREQ_OFFLOAD_MODE request\n", __func__, __LINE__);
+
+    if (!priv){
+        return res;
+    }
+
+#if HOSTAPD_VERSION >= 210 //2.10
+    res = wifi_drv_vendor_cmd(priv, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_SET_PROBEREQ_OFFLOAD_MODE,
+                                (u8*) &offload_mode, sizeof(offload_mode), NESTED_ATTR_NOT_USED, NULL);
+#else
+    res = wifi_drv_vendor_cmd(priv, OUI_LTQ, LTQ_NL80211_VENDOR_SUBCMD_SET_PROBEREQ_OFFLOAD_MODE,
+                                (u8*) &offload_mode, sizeof(offload_mode), NULL);
+#endif
+
+    if (res) {
+        wifi_hal_dbg_print("%s:%d: nl80211: sending SET_PROBEREQ_OFFLOAD_MODE failed: %i "
+            "(%s)\n",  __func__, __LINE__, res, strerror(res));
+    }
+
+    return res;
+}
+
 int platform_get_aid(void* priv, u16* aid, const u8* addr)
 {
     int res = -1;

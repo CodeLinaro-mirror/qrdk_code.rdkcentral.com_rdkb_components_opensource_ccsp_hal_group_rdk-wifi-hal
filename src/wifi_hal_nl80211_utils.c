@@ -356,6 +356,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -384,6 +385,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -412,6 +414,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -440,6 +443,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -469,6 +473,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -497,6 +502,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -525,6 +531,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -553,6 +560,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -581,6 +589,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -609,6 +618,7 @@ const wifi_driver_info_t  driver_info = {
     platform_sync_done,
     platform_update_radio_presence,
     platform_set_txpower,
+    platform_set_offload_mode,
     platform_get_acl_num,
     platform_get_vendor_oui,
     platform_set_neighbor_report,
@@ -2724,6 +2734,11 @@ platform_get_vendor_oui_t get_platform_vendor_oui_fn()
 platform_get_radio_phytemperature_t get_platform_get_radio_phytemperature_fn()
 {
     return driver_info.platform_get_radio_phytemperature_fn;
+}
+
+platform_set_offload_mode_t get_platform_set_offload_mode_fn()
+{
+    return driver_info.platform_set_offload_mode_fn;
 }
 
 bool lsmod_by_name(const char *name)

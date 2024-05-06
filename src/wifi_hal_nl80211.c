@@ -891,17 +891,21 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
     case WLAN_FC_STYPE_PROBE_REQ:
         mgmt_type = WIFI_MGMT_FRAME_TYPE_PROBE_REQ;
         //wifi_hal_dbg_print("%s:%d: Received probe req frame on interface:%s from the sta : %s and the phy_rate:%d\n", __func__, __LINE__,interface->name,to_mac_str(sta, sta_mac_str),phy_rate);
-
-        if (callbacks->steering_event_callback != 0 &&
-            is_probe_req_to_our_ssid(mgmt, len, interface)) {
+        //wifi_hal_dbg_print("%s:%d: Value of mgmt->da is %s, vap_index %d\n", __func__, __LINE__, to_mac_str(mgmt->da, sta_mac_str), vap->vap_index);
+        if (callbacks->steering_event_callback != 0 && (vap->vap_index==0 || vap->vap_index==1 || vap->vap_index==2 || vap->vap_index==3)) {
             fill_steering_event_general(&steering_evt, WIFI_STEERING_EVENT_PROBE_REQ, vap);
             memcpy(steering_evt.data.probeReq.client_mac, sta, sizeof(mac_address_t));
             steering_evt.data.probeReq.rssi = (sig_dbm > -90) ? (sig_dbm + 90) : 0;
-            steering_evt.data.probeReq.broadcast = !!memcmp(mgmt->da, bmac, sizeof(mac_address_t));
+            if (memcmp(mgmt->da, bmac, sizeof(mac_address_t)) == 0) {
+                steering_evt.data.probeReq.broadcast = 1;
+            } else {
+                steering_evt.data.probeReq.broadcast = 0;
+            }
             steering_evt.data.probeReq.blocked = is_sta_in_blocked_state(interface, sta);
 
             wifi_hal_dbg_print("%s:%d: Send Probe Req steering event\n", __func__, __LINE__);
 
+            wifi_hal_dbg_print("%s:%d: Value of mgmt->da is %s and probeReq.broadcast = %d \n", __func__, __LINE__, to_mac_str(mgmt->da, sta_mac_str), steering_evt.data.probeReq.broadcast);
             callbacks->steering_event_callback(0, &steering_evt);
         }
 
@@ -5158,6 +5162,11 @@ Exit:
     if (wifi_setQamPlus(interface) != RETURN_OK) {
         wifi_hal_error_print("%s:%d:failed to set Qamplus\n", __func__,__LINE__);
     }
+
+    if (wifi_drv_set_offload_mode(interface, PROBEREQ_OFFLOAD_WILDCARD_SSID_OFF) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d:failed to set proberq offload mode\n", __func__,__LINE__);
+    }
+
     if(reconfigure) {
         interface = hash_map_get_first(radio->interface_map);
         while (interface != NULL) {
@@ -11559,6 +11568,22 @@ int wifi_drv_set_txpower(void* priv, uint txpower)
     }
 #else
     return 0;
+#endif
+}
+
+int wifi_drv_set_offload_mode(void *priv, enum offload_mode offload_mode)
+{
+#ifdef CONFIG_VENDOR_COMMANDS
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+
+    platform_set_offload_mode_t platform_set_offload_mode_fn = get_platform_set_offload_mode_fn();
+    if (platform_set_offload_mode_fn != NULL) {
+        return platform_set_offload_mode_fn(priv, offload_mode);
+    } else {
+        return RETURN_OK;
+    }
+#else
+    return RETURN_OK;
 #endif
 }
 

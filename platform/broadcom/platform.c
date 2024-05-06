@@ -1677,6 +1677,11 @@ int platform_set_txpower(void* priv, uint txpower)
     return 0;
 }
 
+int platform_set_offload_mode(void* priv, uint offload_mode)
+{
+    return RETURN_OK;
+}
+
 int platform_set_neighbor_report(uint index, uint add, mac_address_t mac)
 {
     wifi_hal_info_print("%s:%d Enter %d\n", __func__, __LINE__,index);
