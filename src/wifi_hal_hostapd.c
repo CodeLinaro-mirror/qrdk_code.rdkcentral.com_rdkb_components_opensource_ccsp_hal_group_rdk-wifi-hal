@@ -805,30 +805,6 @@ void wps_enum_to_string(unsigned int methods, char *str, int len) {
     }
 }
 
-#ifdef CONFIG_IEEE80211BE
-/* TODO: temporary solution, mld id should come from vap configuration */
-static int get_mld_id_for_ap(int ap_index)
-{
-    if(is_wifi_hal_vap_private(ap_index)) {
-        return 0;
-    } else if(is_wifi_hal_vap_xhs(ap_index)) {
-        return 1;
-    } else if(is_wifi_hal_vap_hotspot_open(ap_index)) {
-        return 2;
-    } else if(is_wifi_hal_vap_lnf_psk(ap_index)) {
-        return 3;
-    } else if(is_wifi_hal_vap_hotspot_secure(ap_index)) {
-        return 4;
-    } else if(is_wifi_hal_vap_lnf_radius(ap_index)) {
-        return 5;
-    } else if(is_wifi_hal_vap_mesh_backhaul(ap_index)) {
-        return 6;
-    }
-
-    return 7;
-}
-#endif /* CONFIG_IEEE80211BE */
-
 #if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT)
 static struct hostapd_channel_data *hw_mode_get_channel(struct hostapd_hw_modes *mode, int freq,
     int *chan)
@@ -875,10 +851,6 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     radio = get_radio_by_rdk_index(vap->radio_index);
     op_param = &radio->oper_param;
 
-#ifdef CONFIG_IEEE80211BE
-    struct hostapd_data     *hapd;
-    hapd = &interface->u.ap.hapd;
-#endif /* CONFIG_IEEE80211BE */
     conf = &interface->u.ap.conf;
 
     strcpy(conf->iface, interface->name);
@@ -914,19 +886,6 @@ int update_hostap_bss(wifi_interface_info_t *interface)
 
     conf->isolate = vap->u.bss_info.isolation;
     wifi_hal_dbg_print("%s:%d: AP isolate:%d \r\n", __func__, __LINE__, conf->isolate);
-#ifdef CONFIG_IEEE80211BE
-    /* TODO: add correct way to configure MLD. These changes are done only
-     * for testing wifi-7 single-link connection */
-    if(!conf->mld_ap) {
-        conf->mld_ap = 1;
-        conf->mld_id = get_mld_id_for_ap(vap->vap_index);
-        mac_addr_str_t sta_mac_str;
-        os_memcpy(hapd->mld_addr, hapd->own_addr, ETH_ALEN);
-        os_memcpy(conf->mld_addr, hapd->own_addr, ETH_ALEN);
-        wifi_hal_dbg_print("%s:%d: mlo vap: %s - mld_ap:1 mld_id:%d mld_addr:%s \r\n", __func__, __LINE__,
-	                   interface->name, conf->mld_id, to_mac_str(conf->mld_addr, sta_mac_str));
-    }
-#endif /* CONFIG_IEEE80211BE */
 
     conf->wps_state = vap->u.bss_info.wps.enable ? WPS_STATE_CONFIGURED : 0;
     switch (radio->oper_param.band) {
@@ -1921,6 +1880,11 @@ int update_hostap_interface_params(wifi_interface_info_t *interface)
 #endif
         goto exit;
     }
+#ifdef CONFIG_IEEE80211BE
+    if (update_hostap_mlo(interface) != RETURN_OK) {
+        goto exit;
+    }
+#endif /* CONFIG_IEEE80211BE */
 
     ret = RETURN_OK;
 exit:
@@ -2496,6 +2460,8 @@ void start_bss(wifi_interface_info_t *interface)
     wifi_hal_dbg_print("%s:%d:ssid info ssid len:%zu\n", __func__, __LINE__, conf->ssid.ssid_len);
     //my_print_hex_dump(conf->ssid.ssid_len, conf->ssid.ssid);
 #if HOSTAPD_VERSION >= 211 //2.11
+    ret = hostapd_setup_bss(hapd, 1, true);
+#elif defined(VNTXER5_PORT) && (HOSTAPD_VERSION == 210) //2.10
     ret = hostapd_setup_bss(hapd, 1, true);
 #else
     ret = hostapd_setup_bss(hapd, 1);

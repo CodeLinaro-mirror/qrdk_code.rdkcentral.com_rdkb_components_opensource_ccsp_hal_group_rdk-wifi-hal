@@ -736,7 +736,12 @@ static void wifi_set_disassoc_timer(struct hostapd_data *hapd, struct sta_info *
     * full authentication with the authentication server (which may
     * decide to reject the connection),
     */
+
+#if defined(VNTXER5_PORT) && (HOSTAPD_VERSION == 210) //2.10
+    wpa_auth_pmksa_remove(hapd->wpa_auth, sta->addr, false);
+#else
     wpa_auth_pmksa_remove(hapd->wpa_auth, sta->addr);
+#endif
 
     beacon_int = hapd->iconf->beacon_int;
     if (beacon_int < 1)

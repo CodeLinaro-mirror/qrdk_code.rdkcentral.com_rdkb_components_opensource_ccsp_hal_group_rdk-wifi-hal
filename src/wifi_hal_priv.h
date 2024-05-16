@@ -979,6 +979,12 @@ time_t get_boot_time_in_sec(void);
 int get_total_num_of_vaps(void);
 int wifi_setQamPlus(void *priv);
 int wifi_setApRetrylimit(void *priv);
+
+#ifdef CONFIG_IEEE80211BE
+int wifi_drv_set_ap_mlo(struct nl_msg *msg, void *priv, struct wpa_driver_ap_params *params);
+void wifi_drv_get_phy_eht_cap_mac(struct eht_capabilities *eht_capab, struct nlattr **tb);
+int update_hostap_mlo(wifi_interface_info_t *interface);
+#endif /* CONFIG_IEEE80211BE */
 #ifdef __cplusplus
 }
 #endif

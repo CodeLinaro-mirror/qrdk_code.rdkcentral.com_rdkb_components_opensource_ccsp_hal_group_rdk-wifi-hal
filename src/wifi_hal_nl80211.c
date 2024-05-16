@@ -3413,7 +3413,6 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
     enum nl80211_iftype iftype;
     size_t len;
     struct he_capabilities *he_capab = &mode->he_capab[opmode];
-    struct eht_capabilities *eht_capab = &mode->eht_capab[opmode];
 
     switch (opmode) {
     case IEEE80211_MODE_INFRA:
@@ -3486,12 +3485,17 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
               len);
     }
 
+#if HOSTAPD_VERSION >= 210
     if (tb[NL80211_BAND_IFTYPE_ATTR_HE_6GHZ_CAPA]) {
         u16 capa;
 
         capa = nla_get_u16(tb[NL80211_BAND_IFTYPE_ATTR_HE_6GHZ_CAPA]);
         he_capab->he_6ghz_capa = le_to_host16(capa);
     }
+#endif /* HOSTAPD_VERSION >= 210 */
+
+#ifdef CONFIG_IEEE80211BE
+    struct eht_capabilities *eht_capab = &mode->eht_capab[opmode];
 
     if (!tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC] ||
         !tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY]) {
@@ -3500,13 +3504,7 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
 
     eht_capab->eht_supported = true;
 
-    if (tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC] &&
-        nla_len(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC]) >= 2) {
-            const u8 *pos;
-
-            pos = nla_data(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC]);
-            eht_capab->mac_cap = WPA_GET_LE16(pos);
-    }
+    wifi_drv_get_phy_eht_cap_mac(eht_capab, tb);
 
     if (tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY]) {
         len = nla_len(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY]);
@@ -3538,6 +3536,7 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
               nla_data(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PPE]),
               len);
     }
+#endif /* CONFIG_IEEE80211BE */
 }
 
 static int wiphy_info_iface_comb_process(wifi_radio_info_t *radio,
@@ -11323,6 +11322,16 @@ int wifi_drv_set_ap(void *priv, struct wpa_driver_ap_params *params)
     }
 #endif /* CONFIG_SAE */
 #endif /* HOSTAPD_VERSION */
+
+#ifdef CONFIG_IEEE80211BE
+    //TODO: TESTME
+    ret = wifi_drv_set_ap_mlo(msg, interface, params);
+    if(0 != ret) {
+      wifi_hal_error_print(
+          "%s:%d: Failed to set ap mlo on interface %s, error: %d\n", __func__,
+          __LINE__, interface->name, ret);
+    }
+#endif /* CONFIG_IEEE80211BE */
 
     get_coutry_str_from_code(radio_param->countryCode, country);
 

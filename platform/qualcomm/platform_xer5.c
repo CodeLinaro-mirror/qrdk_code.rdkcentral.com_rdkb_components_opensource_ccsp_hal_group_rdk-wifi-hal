@@ -1178,3 +1178,100 @@ int platform_get_radio_caps(wifi_radio_index_t index)
 {
     return RETURN_OK;
 }
+
+#ifdef CONFIG_IEEE80211BE
+int wifi_drv_set_ap_mlo(struct nl_msg *msg, void *priv, struct wpa_driver_ap_params *params) {
+#ifdef CONFIG_MLO
+    wifi_interface_info_t *interface = (wifi_interface_info_t *) priv;
+    int res = 0;
+
+    if (params->reconfig) {
+        if ((res = nla_put_flag(msg, NL80211_ATTR_RECONFIG))) {
+            return res;
+        }
+    }
+
+    if (params->num_mlo_links) {
+        int i;
+        struct nlattr *link_ids;
+        struct nlattr *mac_addrs;
+
+        link_ids = nla_nest_start(msg, NL80211_ATTR_MLD_LINK_IDS);
+        if (link_ids == NULL) {
+            return -1;
+        }
+        for (i = 0; i < params->num_mlo_links; i++) {
+            wifi_hal_dbg_print("nl80211: %s MLO-Link_id %d\n", interface->name,
+                                params->mlo_link_ids[i]);
+            if ((res = nla_put_u32(msg, i + 1, params->mlo_link_ids[i]))) {
+                return res;
+            }
+        }
+        nla_nest_end(msg, link_ids);
+
+        mac_addrs = nla_nest_start(msg, NL80211_ATTR_MLD_LINK_MACS);
+        if (mac_addrs == NULL) {
+            return -1;
+        }
+        for (i = 0; i < params->num_mlo_links; i++) {
+            wifi_hal_dbg_print("nl80211: %s MLO-Link-Mac " MACSTR "\n",
+                                interface->name,
+                                MAC2STR(params->mlo_mac_addrs[i]));
+            if ((res = nla_put(msg, i + 1, ETH_ALEN, params->mlo_mac_addrs[i]))) {
+                return res;
+            }
+        }
+        nla_nest_end(msg, mac_addrs);
+    }
+    return res;
+#else
+#error "The wifi_drv_set_ap_mlo is not implemented"
+#endif /* CONFIG_MLO */
+}
+
+void wifi_drv_get_phy_eht_cap_mac(struct eht_capabilities *eht_capab, struct nlattr **tb) {
+    if (tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC]) {
+        size_t len;
+
+        len = nla_len(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC]);
+
+        if (len > sizeof(eht_capab->mac_cap)) {
+            len = sizeof(eht_capab->mac_cap);
+        }
+        os_memcpy(eht_capab->mac_cap,
+                nla_data(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC]), len);
+    }
+}
+
+int update_hostap_mlo(wifi_interface_info_t *interface) {
+#ifdef CONFIG_MLO
+    /* TODO: add correct way to configure MLD. These changes are done only for
+    * testing wifi-7 single-link connection */
+    struct hostapd_bss_config *const conf = &interface->u.ap.conf;
+    struct hostapd_data *const hapd = &interface->u.ap.hapd;
+
+    //mld_link_macs
+    os_memcpy(conf->mld_link_mac_list.addr, hapd->own_addr, ETH_ALEN);
+    conf->mld_link_mac_list.num_links = 1;
+
+    //mld_mac_addr
+    os_memcpy(conf->mld_mac_addr, hapd->own_addr, ETH_ALEN);
+
+    //TODO: TESTME
+    //mld_link_interfaces
+    // os_free(conf->mld_link_interface_list);
+    // conf->mld_link_interface_list = os_zalloc(sizeof(*conf->mld_link_interface_list));
+    // os_memcpy(conf->mld_link_interface_list->ifname[0], interface->name, MAX_IFNAME - 1);
+    // conf->mld_link_interface_list->ifname[0][MAX_IFNAME - 1] = '\0';
+    // conf->mld_link_interface_list->num_links = 1;
+
+    //mld_link_ids
+    conf->mld_link_id_list.link_id[0] = 0;
+    conf->mld_link_id_list.num_links = 1;
+
+    return RETURN_OK;
+#else
+#error "The update_hostap_mlo is not implemented"
+#endif /* CONFIG_MLO */
+}
+#endif /* CONFIG_IEEE80211BE */

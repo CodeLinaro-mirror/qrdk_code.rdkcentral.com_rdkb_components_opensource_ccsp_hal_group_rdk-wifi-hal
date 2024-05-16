@@ -2843,3 +2843,66 @@ void platform_bss_enable(char* ifname, bool enable)
     }
 }
 #endif
+
+#ifdef CONFIG_IEEE80211BE
+int wifi_drv_set_ap_mlo(struct nl_msg *msg, void *priv, struct wpa_driver_ap_params *params) {
+    //TODO: FIXME
+    return 0;
+}
+
+void wifi_drv_get_phy_eht_cap_mac(struct eht_capabilities *eht_capab, struct nlattr **tb) {
+    if (tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC] &&
+        nla_len(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC]) >= 2) {
+        const u8 *pos;
+
+        pos = nla_data(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC]);
+        eht_capab->mac_cap = WPA_GET_LE16(pos);
+    }
+}
+
+/* TODO: temporary solution, mld id should come from vap configuration */
+static inline int get_mld_id_for_ap(int ap_index)
+{
+    if(is_wifi_hal_vap_private(ap_index)) {
+        return 0;
+    } else if(is_wifi_hal_vap_xhs(ap_index)) {
+        return 1;
+    } else if(is_wifi_hal_vap_hotspot_open(ap_index)) {
+        return 2;
+    } else if(is_wifi_hal_vap_lnf_psk(ap_index)) {
+        return 3;
+    } else if(is_wifi_hal_vap_hotspot_secure(ap_index)) {
+        return 4;
+    } else if(is_wifi_hal_vap_lnf_radius(ap_index)) {
+        return 5;
+    } else if(is_wifi_hal_vap_mesh_backhaul(ap_index)) {
+        return 6;
+    }
+    return 7;
+}
+
+int update_hostap_mlo(wifi_interface_info_t *interface) {
+    /* TODO: add correct way to configure MLD. These changes are done only for
+    * testing wifi-7 single-link connection */
+    struct hostapd_bss_config *const conf = &interface->u.ap.conf;
+    struct hostapd_data *hapd;
+    wifi_vap_info_t *vap;
+
+    if (!conf->mld_ap) {
+        hapd = &interface->u.ap.hapd;
+        vap = &interface->vap_info;
+
+        conf->mld_ap = 1;
+        conf->mld_id = get_mld_id_for_ap(vap->vap_index);
+        mac_addr_str_t sta_mac_str;
+        os_memcpy(hapd->mld_addr, hapd->own_addr, ETH_ALEN);
+        os_memcpy(conf->mld_addr, hapd->own_addr, ETH_ALEN);
+        wifi_hal_dbg_print(
+            "%s:%d: mlo vap: %s - mld_ap:1 mld_id:%d mld_addr:%s \r\n", __func__,
+            __LINE__, interface->name, conf->mld_id,
+            to_mac_str(conf->mld_addr, sta_mac_str));
+    }
+    return RETURN_OK;
+}
+
+#endif /* CONFIG_IEEE80211BE */
