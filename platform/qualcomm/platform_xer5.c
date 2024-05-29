@@ -17,7 +17,7 @@
 #endif
 
 #define WIFI_AP_MAX_PASSPHRASE_LEN 300
-#define WIFI_MAX_RADIUS_KEY 64
+#define WIFI_MAX_RADIUS_KEY 128
 #define COUNTRY_LENGTH 10
 #define MAX_KEYPASSPHRASE_LEN 128
 #define MAX_SSID_LEN 33
@@ -39,6 +39,8 @@
 #define DEFAULT_XHS_PASSWORD_KEY "Default XHS Password"
 #define MAX_DEFAULT_VALUE_SIZE 128
 #define FACTORY_DEFAULTS_FILE "/tmp/factory_nvram.data"
+
+static const char* getRadiusCfgFile = "radius.cfg";
 
 typedef enum radio_band {
     radio_2g = 0,
@@ -1059,16 +1061,29 @@ int platform_set_offload_mode(void* priv, uint offload_mode)
 
 int platform_get_radius_key_default(char *radius_key)
 {   
-    char nvram_name[NVRAM_NAME_SIZE];
-    int ret = -1;
+    char nvram_name[NVRAM_NAME_SIZE] = {0};
+    char temp_buff[MAX_BUF_SIZE] = {0};
+    char val[WIFI_MAX_RADIUS_KEY] = {0};
+    FILE *fptr = NULL;
 
-    snprintf(nvram_name, sizeof(nvram_name), "auth_server_shared_secret");
-    ret = qcacfg_nvram_get(nvram_name, radius_key, WIFI_MAX_RADIUS_KEY);
-    if (ret == -1) {
-        wifi_hal_error_print("%s:%d default_radius_key value is NULL\r\n", __func__, __LINE__);
+    snprintf(temp_buff, sizeof(temp_buff), "/usr/bin/GetConfigFile %s stdout", getRadiusCfgFile);
+
+    fptr = popen(temp_buff, "r");
+    if (fptr == NULL) {
+        wifi_hal_dbg_print("%s: popen error\n", __FUNCTION__);
         return -1;
     }
-    return 0;	
+
+    if(fgets(val, sizeof(val), fptr) == NULL){
+        snprintf(nvram_name, sizeof(nvram_name), "auth_server_shared_secret");
+        qcacfg_nvram_get(nvram_name, val, WIFI_MAX_RADIUS_KEY);
+    }
+
+    pclose(fptr);
+    strncpy(radius_key, val, strlen(val));
+    memset(val, '\0', sizeof(val));
+
+    return 0;
 }
 
 int wifi_setQamPlus(void *radioIndex)
