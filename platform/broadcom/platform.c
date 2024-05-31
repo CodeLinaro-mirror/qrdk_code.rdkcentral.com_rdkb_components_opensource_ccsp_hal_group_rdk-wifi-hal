@@ -366,6 +366,24 @@ int platform_post_init(wifi_vap_info_map_t *vap_map)
     return 0;
 }
 
+int nvram_get_radio_enable_status(bool *radio_enable, int radio_index)
+{
+    char nvram_name[NVRAM_NAME_SIZE];
+
+    snprintf(nvram_name, sizeof(nvram_name), "wl%d_radio", radio_index);
+#if defined(WLDM_21_2)
+    char *enable = wlcsm_nvram_get(nvram_name);
+#else
+    char *enable = nvram_get(nvram_name);
+#endif // defined(WLDM_21_2)
+
+    *radio_enable = (!enable || *enable == '0') ? FALSE : TRUE;
+    wifi_hal_info_print("%s:%d: nvram name:%s, radio enable status:%d for radio index:%d \r\n", __func__, __LINE__, nvram_name, *radio_enable, radio_index);
+
+    return 0;
+}
+
+
 int nvram_get_vap_enable_status(bool *vap_enable, int vap_index)
 {
     char interface_name[10];

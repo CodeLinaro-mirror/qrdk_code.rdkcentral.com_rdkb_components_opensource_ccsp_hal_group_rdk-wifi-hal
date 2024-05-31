@@ -163,6 +163,12 @@ int wifi_allow2G80211ax(bool enable)
     return 0;
 }   
 
+int nvram_get_radio_enable_status(bool *radio_enable, int radio_index)
+{
+    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
+    return 0;
+}
+
 int nvram_get_vap_enable_status(bool *vap_enable, int vap_index)
 {
     return 0;

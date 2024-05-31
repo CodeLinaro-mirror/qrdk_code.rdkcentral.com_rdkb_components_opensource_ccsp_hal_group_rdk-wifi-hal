@@ -33,6 +33,12 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
 
 int platform_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 {
+    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
+    return 0;
+}
+
+int nvram_get_radio_enable_status(bool *radio_enable, int radio_index)
+{
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
     return 0;
 }
