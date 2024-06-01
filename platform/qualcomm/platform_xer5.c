@@ -305,30 +305,30 @@ int platform_pre_init()
     return 0;
 }
 
-void syscfg_nvram_set_str (const char *param, const char *val) {
+void qcacfg_nvram_set_str (const char *param, const char *val) {
 
     char cmd[DEFAULT_CMD_SIZE] = {0};
     if (param == NULL || val == NULL || strlen(param) == NULL || strlen(val) == NULL) {
         return;
     }
 
-    snprintf(cmd,sizeof(cmd),"syscfg set %s %s",param,val);
+    snprintf(cmd,sizeof(cmd),"qc-config update %s %s",param,val);
     system(cmd);
 }
 
-void syscfg_nvram_set_int (const char *param, const int val) {
+void qcacfg_nvram_set_int (const char *param, const int val) {
 
     char cmd[DEFAULT_CMD_SIZE] = {0};
     if (param == NULL || strlen(param) == NULL) {
         return;
     }
 
-    snprintf(cmd,sizeof(cmd),"syscfg set %s %d",param,val);
+    snprintf(cmd,sizeof(cmd),"qc-config update %s %d",param,val);
     system(cmd);
 }
 
 
-int syscfg_nvram_get (const char *param, const char *val, const unsigned int size) {
+int qcacfg_nvram_get (const char *param, const char *val, const unsigned int size) {
 
     if (param == NULL || val == NULL || size == 0 || strlen(param) == NULL) {
         wifi_hal_error_print("%s: NULL param error\n", __FUNCTION__);
@@ -338,7 +338,7 @@ int syscfg_nvram_get (const char *param, const char *val, const unsigned int siz
     char cmd[DEFAULT_CMD_SIZE] = {0};
     FILE *fptr = NULL; char *context = NULL;
 
-    snprintf(cmd,sizeof(cmd),"syscfg get %s",param);
+    snprintf(cmd,sizeof(cmd),"qc-config get %s",param);
     fptr = popen(cmd, "r");
     if (fptr == NULL) {
         wifi_hal_error_print("%s: popen error\n", __FUNCTION__);
@@ -350,7 +350,7 @@ int syscfg_nvram_get (const char *param, const char *val, const unsigned int siz
     return 0;
 }
 
-int syscfg_nvram_get_bool (const char *param, const bool *val) {
+int qcacfg_nvram_get_bool (const char *param, const bool *val) {
 
     char tmp[DEFAULT_CMD_SIZE] = {0};
     if (param == NULL || val == NULL || strlen(param) == NULL) {
@@ -358,7 +358,7 @@ int syscfg_nvram_get_bool (const char *param, const bool *val) {
         return -1;
     }
 
-    syscfg_nvram_get(param,tmp,sizeof(tmp));
+    qcacfg_nvram_get(param,tmp,sizeof(tmp));
     if (strncmp(tmp,"1",1)) {
         val = true;
     }
@@ -601,7 +601,7 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
 
     memset(param, 0 ,sizeof(param));
     snprintf(param,sizeof(param), "wifi%d.autochannel.enabled", index);
-    syscfg_nvram_set_int(param, operationParam->autoChannelEnabled);
+    qcacfg_nvram_set_int(param, operationParam->autoChannelEnabled);
 
     wifi_setRadioObssCoexistenceEnable(primary_vap_index, operationParam->obssCoex);
     wifi_setRadioSTBCEnable(primary_vap_index, operationParam->stbcEnable);
@@ -609,11 +609,11 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
 
     memset(param, 0 ,sizeof(param));
     snprintf(param, sizeof(param), "%s%d.bandwidth", RADIO_PREFIX, index);
-    syscfg_nvram_set_str(param, temp_buff);
+    qcacfg_nvram_set_str(param, temp_buff);
 
     memset(param, 0 ,sizeof(param));
     snprintf(param, sizeof(param), "%s%d.dtimPeriod", RADIO_PREFIX, index);
-    syscfg_nvram_set_int(param, operationParam->dtimPeriod);
+    qcacfg_nvram_set_int(param, operationParam->dtimPeriod);
 
     if (index == RDK_2G_RADIO){
         for (apIndex = 0; apIndex < MAX_NUM_VAP_PER_RADIO; apIndex++){
@@ -633,26 +633,26 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
 
     memset(param, 0 ,sizeof(param));
     snprintf(param, sizeof(param), "%s%d.fragmentationThreshold", RADIO_PREFIX, index);
-    syscfg_nvram_set_int(param, operationParam->fragmentationThreshold);
+    qcacfg_nvram_set_int(param, operationParam->fragmentationThreshold);
 
     memset(param, 0 ,sizeof(param));
     snprintf(param, sizeof(param), "%s%d.band", RADIO_PREFIX, index);
-    syscfg_nvram_set_int(param, operationParam->band);
+    qcacfg_nvram_set_int(param, operationParam->band);
 
     memset(param, 0 ,sizeof(param));
     memset(temp_buff, 0 ,sizeof(temp_buff));
     snprintf(param, sizeof(param), "%s%d.operatingstandard", RADIO_PREFIX, index);
     get_radio_variant_str_from_int(operationParam->variant, temp_buff);
-    syscfg_nvram_set_str(param, temp_buff);
+    qcacfg_nvram_set_str(param, temp_buff);
 
     memset(param, 0 ,sizeof(param));
     memset(temp_buff, 0 ,sizeof(temp_buff));
     snprintf(param, sizeof(param), "%s%d.beaconInterval", RADIO_PREFIX, index);
-    syscfg_nvram_set_int(param, operationParam->beaconInterval);
+    qcacfg_nvram_set_int(param, operationParam->beaconInterval);
 
     memset(param, 0 ,sizeof(param));
     snprintf(param, sizeof(param), "%s.%d.guardInterval", RADIO_PREFIX, index);
-    syscfg_nvram_set_int(param, operationParam->guardInterval);
+    qcacfg_nvram_set_int(param, operationParam->guardInterval);
     switch(operationParam->guardInterval)
     {
         case wifi_guard_interval_400:
@@ -728,7 +728,7 @@ int nvram_get_vap_enable_status(bool *vap_enable, int vap_index)
     char param [DEFAULT_CMD_SIZE] = {0};
     
     snprintf(param, DEFAULT_CMD_SIZE, "%s%d.vap_enabled", VAP_PREFIX,vap_index);
-    syscfg_nvram_get_bool(param, vap_enable);
+    qcacfg_nvram_get_bool(param, vap_enable);
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
     return 0;
 }
@@ -758,14 +758,16 @@ int platform_get_keypassphrase_default(char *password, int vap_index)
     else
     {
         snprintf(param, DEFAULT_CMD_SIZE, "%s%d.password", VAP_PREFIX, vap_index);
-        syscfg_nvram_get(param, password, WIFI_AP_MAX_PASSPHRASE_LEN);
+        qcacfg_nvram_get(param, password, WIFI_AP_MAX_PASSPHRASE_LEN);
         return 0;
     }
     if(ret == -1)
     {
-        wifi_hal_error_print("%s:%d Unable to get the default keypassphrase for vap Index %d\n",
-                                                                 __func__, __LINE__, vap_index);
-        return -1;
+        wifi_hal_info_print("%s:%d Reading default password for vap %d from qca DB\n",
+                                                           __func__, __LINE__, vap_index);
+        snprintf(param, DEFAULT_CMD_SIZE, "%s%d.password", VAP_PREFIX, vap_index);
+        qcacfg_nvram_get(param, password, WIFI_AP_MAX_PASSPHRASE_LEN);
+        return 0;
     }
     strcpy(password, value);
 
@@ -789,14 +791,16 @@ int platform_get_ssid_default(char *ssid, int vap_index)
     else
     {
         snprintf(param, DEFAULT_CMD_SIZE, "%s%d.ssid", VAP_PREFIX, vap_index);
-        syscfg_nvram_get(param, ssid, WIFI_AP_MAX_SSID_LEN);
+        qcacfg_nvram_get(param, ssid, WIFI_AP_MAX_SSID_LEN);
         return 0;
     }
     if(ret == -1)
     {
-        wifi_hal_error_print("%s:%d Unable to get the default SSID for vap Index %d\n",
-                                                                 __func__, __LINE__, vap_index);
-        return -1;
+        wifi_hal_info_print("%s:%d Reading default SSID for vap %d from qca DB\n",
+                                                           __func__, __LINE__, vap_index);
+        snprintf(param, DEFAULT_CMD_SIZE, "%s%d.ssid", VAP_PREFIX, vap_index);
+        qcacfg_nvram_get(param, ssid, WIFI_AP_MAX_SSID_LEN);
+        return 0;
     }
     strcpy(ssid, value);
 
@@ -903,7 +907,7 @@ int nvram_get_current_password(char *l_password, int vap_index)
     char param [DEFAULT_CMD_SIZE] = {0};
 
     snprintf(param, DEFAULT_CMD_SIZE, "%s%d.password", VAP_PREFIX, vap_index);
-    syscfg_nvram_get(param, l_password, WIFI_AP_MAX_PASSPHRASE_LEN);
+    qcacfg_nvram_get(param, l_password, WIFI_AP_MAX_PASSPHRASE_LEN);
 
     return 0;
 }
@@ -913,7 +917,7 @@ int nvram_get_current_ssid(char *l_ssid, int vap_index)
     char param [DEFAULT_CMD_SIZE] = {0};
 
     snprintf(param, DEFAULT_CMD_SIZE, "%s%d.ssid", VAP_PREFIX,vap_index);
-    syscfg_nvram_get(param, l_ssid, WIFI_AP_MAX_SSID_LEN);
+    qcacfg_nvram_get(param, l_ssid, WIFI_AP_MAX_SSID_LEN);
     
     return 0;
 }
@@ -933,15 +937,15 @@ int platform_pre_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
         snprintf(param, sizeof(param), "ath%d.vap_enabled", vap->vap_index);
         if (vap->vap_mode == wifi_vap_mode_ap) {
             if (vap->u.bss_info.enabled) {
-                syscfg_nvram_set_str(param, "1");
+                qcacfg_nvram_set_str(param, "1");
             } else {
-                syscfg_nvram_set_str(param, "0");
+                qcacfg_nvram_set_str(param, "0");
             }
         } else if (vap->vap_mode == wifi_vap_mode_sta) {
             if (vap->u.sta_info.enabled) {
-                syscfg_nvram_set_str(param, "1");
+                qcacfg_nvram_set_str(param, "1");
             } else {
-                syscfg_nvram_set_str(param, "0");
+                qcacfg_nvram_set_str(param, "0");
             }
         }
     }
@@ -1043,7 +1047,7 @@ int platform_get_radius_key_default(char *radius_key)
     int ret = -1;
 
     snprintf(nvram_name, sizeof(nvram_name), "auth_server_shared_secret");
-    ret = syscfg_nvram_get(nvram_name, radius_key, WIFI_MAX_RADIUS_KEY);
+    ret = qcacfg_nvram_get(nvram_name, radius_key, WIFI_MAX_RADIUS_KEY);
     if (ret == -1) {
         wifi_hal_error_print("%s:%d default_radius_key value is NULL\r\n", __func__, __LINE__);
         return -1;
