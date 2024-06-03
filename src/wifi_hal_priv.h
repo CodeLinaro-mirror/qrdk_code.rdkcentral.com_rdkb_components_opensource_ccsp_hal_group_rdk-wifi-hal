@@ -1090,6 +1090,7 @@ void update_interfaces_map(unsigned int phy_index, unsigned int interface_radio_
 void update_interface_names(unsigned int phy_index, char *interface_name);
 #endif
 
+int _syscmd(char *cmd, char *retBuf, int retBufSize);
 static inline enum nl80211_iftype wpa_driver_nl80211_if_type(enum wpa_driver_if_type type)
 {
     switch (type) {

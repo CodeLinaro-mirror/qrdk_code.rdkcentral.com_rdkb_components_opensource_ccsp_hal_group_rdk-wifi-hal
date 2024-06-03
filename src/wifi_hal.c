@@ -100,7 +100,7 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
     wifi_vap_info_t *vap;
     bool is_band_found = false;
     unsigned int radio_band = 0;
-
+    char output[256] = {0};
     NULL_PTR_ASSERT(hal);
 
     hal->version.major = WIFI_HAL_MAJOR;
@@ -125,6 +125,85 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
 #else
     /* For all other platforms, set as per _COMMON macro defined. */
     hal->wifi_prop.BssMaxStaAllow = BSS_MAX_NUM_STA_COMMON;
+#endif
+#if !defined(_PLATFORM_RASPBERRYPI_)
+    /* Copy device manufacturer,model,serial no and software version to here */
+    memset(output, '\0', sizeof(output));
+    _syscmd("grep -a 'Serial' /tmp/factory_nvram.data | cut -d ' ' -f2", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    strcpy(hal->wifi_prop.serialNo,output);
+
+    memset(output, '\0', sizeof(output));
+    _syscmd("grep -a 'MODEL' /tmp/factory_nvram.data | cut -d ' ' -f2", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    strcpy(hal->wifi_prop.manufacturerModel,output);
+    strcpy(hal->wifi_prop.manufacturer,output);
+
+    memset(output, '\0', sizeof(output));
+    _syscmd("grep 'imagename:' /version.txt | cut -d ':' -f2 ", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    strcpy(hal->wifi_prop.software_version, output);
+
+    // CM mac
+    memset(output, '\0', sizeof(output));
+    _syscmd("grep -a 'CM' /tmp/factory_nvram.data | cut -d ' ' -f2", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    to_mac_bytes(output,hal->wifi_prop.cm_mac);
+
+    memset(output, '\0', sizeof(output));
+    _syscmd("ifconfig eth0 | grep -oE 'HWaddr [[:alnum:]:]+' | awk '{print $2}'", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') { 
+        output[strlen(output) - 1] = '\0';
+    }
+    to_mac_bytes(output,hal->wifi_prop.al_1905_mac);
+    wifi_hal_error_print("serialNo=%s, ModelName=%s,sw_version=%s, manufacturer=%s eth0=%s Line=%d\n",hal->wifi_prop.serialNo,hal->wifi_prop.manufacturerModel,hal->wifi_prop.software_version,hal->wifi_prop.manufacturer,output,__LINE__);
+#elif (defined (_PLATFORM_RASPBERRYPI_))
+   /* Copy device manufacturer,model,serial no and software version to here */
+    memset(output, '\0', sizeof(output));
+    _syscmd("grep -a 'Serial' /proc/cpuinfo | cut -d ':' -f2", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    strcpy(hal->wifi_prop.serialNo,output);
+
+    memset(output, '\0', sizeof(output));
+    _syscmd("grep -a 'Model' /proc/cpuinfo | cut -d ':' -f2", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    strcpy(hal->wifi_prop.manufacturerModel,output);
+    strcpy(hal->wifi_prop.manufacturer,output);
+
+    memset(output, '\0', sizeof(output));
+    _syscmd("vcgencmd version | grep 'version' | cut -d ' ' -f2", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    strcpy(hal->wifi_prop.software_version, output);
+
+    // CM mac
+    memset(output, '\0', sizeof(output));
+    _syscmd("ifconfig eth0 | grep -oE 'ether [[:alnum:]:]+' | awk '{print $2}'", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    to_mac_bytes(output,hal->wifi_prop.cm_mac);
+
+    memset(output, '\0', sizeof(output));
+    _syscmd("ifconfig eth0 | grep -oE 'ether [[:alnum:]:]+' | awk '{print $2}'", output, sizeof(output));
+    if (output[strlen(output) - 1] == '\n') {
+        output[strlen(output) - 1] = '\0';
+    }
+    to_mac_bytes(output,hal->wifi_prop.al_1905_mac);
+    wifi_hal_error_print("serialNo=%s, ModelName=%s,sw_version=%s, manufacturer=%s eth0=%s Line=%d\n",hal->wifi_prop.serialNo,hal->wifi_prop.manufacturerModel,hal->wifi_prop.software_version,hal->wifi_prop.manufacturer,output,__LINE__);
 #endif
 
     for (i = 0; i < hal->wifi_prop.numRadios; i++) {
