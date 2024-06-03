@@ -448,6 +448,10 @@ void qca_setRadioMode(wifi_radio_index_t index, wifi_radio_operationParam_t *ope
     unsigned int apindex = 0, i = 0; int band = -1;
     char cmd[DEFAULT_CMD_SIZE] = {0};
     char tmp[DEFAULT_CMD_SIZE] = {0};
+    char command[DEFAULT_CMD_SIZE] = {0};
+    char buffer[DEFAULT_CMD_SIZE] = {0};
+    char output[DEFAULT_CMD_SIZE]={0};
+
     wifi_ieee80211Variant_t variant = WIFI_80211_VARIANT_AX;
     wifi_channelBandwidth_t channelWidth = WIFI_CHANNELBANDWIDTH_80MHZ;
 
@@ -565,9 +569,21 @@ void qca_setRadioMode(wifi_radio_index_t index, wifi_radio_operationParam_t *ope
         default:
             break;
     }
+    snprintf(command, DEFAULT_CMD_SIZE, "cfg80211tool %s%d get_mode | cut -d':' -f2",VAP_PREFIX,apindex);
+    FILE *fp = popen(command, "r");
+    if (fp == NULL) {
+        wifi_hal_error_print("%s:%d Failed to run command \n",__func__,__LINE__);
+        return -1;
+    }
+    while (fgets(buffer, sizeof(buffer), fp) != NULL) {
+        strncpy(output, buffer, DEFAULT_CMD_SIZE);
+    }
+    pclose(fp);
+    if (strncmp(output, cmd, strlen(cmd)) != 0 ) {
+        snprintf(tmp, DEFAULT_CMD_SIZE, "cfg80211tool %s%d mode %s",VAP_PREFIX,apindex,cmd);
+        system(tmp);
+    }
 
-    snprintf(tmp, DEFAULT_CMD_SIZE, "cfg80211tool %s%d mode %s",VAP_PREFIX,apindex,cmd);
-    system(tmp);
     return;
 }
 
