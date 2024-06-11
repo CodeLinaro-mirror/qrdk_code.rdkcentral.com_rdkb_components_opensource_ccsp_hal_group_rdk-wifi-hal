@@ -336,6 +336,7 @@ int platform_pre_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 
 int platform_flags_init(int *flags)
 {
+    *flags = PLATFORM_FLAGS_STA_INACTIVITY_TIMER;
     return 0;
 }
 

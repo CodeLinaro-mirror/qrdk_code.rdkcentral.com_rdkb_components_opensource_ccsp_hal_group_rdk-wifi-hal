@@ -1805,13 +1805,22 @@ int get_op_class_from_radio_params(wifi_radio_operationParam_t *param)
 
 #if HOSTAPD_VERSION >= 210 //2.10
     if (param->band == WIFI_FREQUENCY_6_BAND) {
-        int freq, global_op_class = -1;
-
-        freq = (param->channel == 2) ? 5935 : (5950 + (param->channel * 5));
-        if (is_6ghz_freq(freq)) {
-            global_op_class = 131 + center_idx_to_bw_6ghz(param->channel);
+        if (param->channel == 2) {
+            return 136;
         }
-        return global_op_class;
+
+        switch (param->channelWidth) {
+            case WIFI_CHANNELBANDWIDTH_20MHZ: return 131;
+            case WIFI_CHANNELBANDWIDTH_40MHZ: return 132;
+            case WIFI_CHANNELBANDWIDTH_80MHZ: return 133;
+            case WIFI_CHANNELBANDWIDTH_160MHZ: return 134;
+            case WIFI_CHANNELBANDWIDTH_80_80MHZ: return 135;
+            case WIFI_CHANNELBANDWIDTH_320MHZ: return 137;
+            default:
+                wifi_hal_error_print("%s:%d: failed to convert bw %d to op class for 6GHZ band\n",
+                    __func__, __LINE__, param->channelWidth);
+                return RETURN_ERR;
+        }
     }
 #endif
 

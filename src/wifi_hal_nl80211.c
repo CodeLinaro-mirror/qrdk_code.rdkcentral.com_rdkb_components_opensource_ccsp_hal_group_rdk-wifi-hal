@@ -57,7 +57,7 @@ struct family_data {
     int id;
 };
 
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 struct phy_info_arg {
     u16 *num_modes;
     struct hostapd_hw_modes *modes;
@@ -3408,7 +3408,7 @@ skip:   found = 0;
     return mode;
 }
 
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
                  enum ieee80211_op_mode opmode,
                  struct nlattr **tb, struct nlattr **tb_flags)
@@ -3416,9 +3416,7 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
     enum nl80211_iftype iftype;
     size_t len;
     struct he_capabilities *he_capab = &mode->he_capab[opmode];
-#ifdef CMXB7_PORT
     struct eht_capabilities *eht_capab = &mode->eht_capab[opmode];
-#endif // CMXB7_PORT
 
     switch (opmode) {
     case IEEE80211_MODE_INFRA:
@@ -3491,7 +3489,6 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
               len);
     }
 
-#ifdef CMXB7_PORT
     if (tb[NL80211_BAND_IFTYPE_ATTR_HE_6GHZ_CAPA]) {
         u16 capa;
 
@@ -3544,7 +3541,6 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
               nla_data(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PPE]),
               len);
     }
-#endif // CMXB7_PORT
 }
 
 static int wiphy_info_iface_comb_process(wifi_radio_info_t *radio,
@@ -3703,7 +3699,6 @@ static unsigned int get_akm_suites_info(struct nlattr *tb)
     return key_mgmt;
 }
 
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 static void get_iface_akm_suites_info(wifi_radio_info_t *radio,
                     struct nlattr *nl_akms)
 {
@@ -3768,7 +3763,6 @@ static void get_iface_akm_suites_info(wifi_radio_info_t *radio,
                 key_mgmt);
     }
 }
-#endif // CMXB7_PORT && VNTXER5_PORT
 
 static void wiphy_info_feature_flags(wifi_radio_info_t *radio,
                      struct nlattr *tb)
@@ -3906,12 +3900,12 @@ static void wiphy_info_ext_feature_flags(wifi_radio_info_t *radio,
                   NL80211_EXT_FEATURE_BEACON_RATE_VHT)) {
         capa->flags |= WPA_DRIVER_FLAGS_BEACON_RATE_VHT;
     }
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+
     if (ext_feature_isset(ext_features, len,
                   NL80211_EXT_FEATURE_BEACON_RATE_HE)) {
         capa->flags2 |= WPA_DRIVER_FLAGS2_BEACON_RATE_HE;
     }
-#endif // CMXB7_PORT
+
     if (ext_feature_isset(ext_features, len,
                   NL80211_EXT_FEATURE_SET_SCAN_DWELL)) {
         capa->rrm_flags |= WPA_DRIVER_FLAGS_SUPPORT_SET_SCAN_DWELL;
@@ -3974,7 +3968,7 @@ static void wiphy_info_ext_feature_flags(wifi_radio_info_t *radio,
         capa->flags |= WPA_DRIVER_FLAGS_OCE_STA;
     }
 #endif /* CONFIG_MBO */
-#if defined CMXB7_PORT || defined(VNTXER5_PORT)
+
     if (ext_feature_isset(ext_features, len,
                   NL80211_EXT_FEATURE_ENABLE_FTM_RESPONDER)) {
         capa->flags |= WPA_DRIVER_FLAGS_FTM_RESPONDER;
@@ -4040,7 +4034,7 @@ static void wiphy_info_ext_feature_flags(wifi_radio_info_t *radio,
                   NL80211_EXT_FEATURE_OPERATING_CHANNEL_VALIDATION)) {
         capa->flags2 |= WPA_DRIVER_FLAGS2_OCV;
     }
-#endif // CMXB7_PORT
+
     /* XXX: is not present in nl80211_copy.h, maybe needs to be fixed
     if (ext_feature_isset(ext_features, len,
                   NL80211_EXT_FEATURE_RADAR_BACKGROUND)) {
@@ -4216,7 +4210,7 @@ static int phy_info_iftype(struct hostapd_hw_modes *mode,
 
     return NL_OK;
 }
-#endif
+#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
 
 static int phy_info_band(wifi_radio_info_t *radio, struct nlattr *nl_band)
 {
@@ -4328,9 +4322,9 @@ static int regulatory_domain_set_info_handler(struct nl_msg *msg, void *arg)
 static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
 {
     wifi_radio_info_t *radio;
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     struct wpa_driver_capa *capa;
-#endif // CMXB7_PORT && VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
     struct nlattr *tb[NL80211_ATTR_MAX + 1];
     struct genlmsghdr *gnlh;
     //unsigned int *cmd;
@@ -4393,7 +4387,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     if (tb[NL80211_ATTR_WIPHY_NAME]) {
         strcpy(radio->name, nla_get_string(tb[NL80211_ATTR_WIPHY_NAME]));
     }
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     capa = &radio->driver_data.capa;
 
     if (tb[NL80211_ATTR_MAX_NUM_SCAN_SSIDS]) {
@@ -4559,7 +4553,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
         wifi_hal_info_print("%s:%d: nl80211: wiphy supported key_mgmt 0x%x\n", __func__, __LINE__,
                 capa->key_mgmt);
     }
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+
     if (tb[NL80211_ATTR_IFTYPE_AKM_SUITES]) {
         struct nlattr *nl_if;
         int rem_if;
@@ -4567,7 +4561,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
         nla_for_each_nested(nl_if, tb[NL80211_ATTR_IFTYPE_AKM_SUITES], rem_if)
             get_iface_akm_suites_info(radio, nl_if);
     }
-#endif // CMXB7_PORT && VNTXER5_PORT
+
     if (tb[NL80211_ATTR_OFFCHANNEL_TX_OK]) {
         wifi_hal_info_print("%s:%d: nl80211: Using driver-based off-channel TX\n", __func__, __LINE__);
         capa->flags |= WPA_DRIVER_FLAGS_OFFCHANNEL_TX;
@@ -4655,7 +4649,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     if (tb[NL80211_ATTR_WIPHY_SELF_MANAGED_REG]) {
         capa->flags |= WPA_DRIVER_FLAGS_SELF_MANAGED_REGULATORY;
     }
-#endif // CMXB7_PORT && VNTXER5_PORT
+#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
     if (tb[NL80211_ATTR_WDEV]) {
         radio->dev_id = nla_get_u64(tb[NL80211_ATTR_WDEV]);
     }
@@ -4892,7 +4886,7 @@ static int interface_info_handler(struct nl_msg *msg, void *arg)
     return NL_SKIP;
 }
 
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 static int phy_info_rates_get_hw_features(struct hostapd_hw_modes *mode, struct nlattr *tb)
 {
     static struct nla_policy rate_policy[NL80211_BITRATE_ATTR_MAX + 1] = {
@@ -4935,7 +4929,7 @@ static int phy_info_rates_get_hw_features(struct hostapd_hw_modes *mode, struct 
 
     return NL_OK;
 }
-#endif
+#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
 
 static int phy_info_handler(struct nl_msg *msg, void *arg)
 {
@@ -5353,7 +5347,7 @@ int init_nl80211()
     for (i = 0; i < g_wifi_hal.num_radios; i++) {
         radio = &g_wifi_hal.radio_info[i];
 
-#ifdef CMXB7_PORT
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT)
         if (radio->driver_data.auth_supported) {
             radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_SME;
         }
@@ -5401,7 +5395,7 @@ int init_nl80211()
         if (radio->driver_data.update_ft_ies_supported) {
             radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_UPDATE_FT_IES;
         }
-#endif
+#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
         // initialize the interface map
         radio->interface_map = hash_map_create();
 
@@ -9420,7 +9414,7 @@ fail:
     return ret;
 }
 
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 static int cw2ecw(unsigned int cw)
 {
     int bit;
@@ -10273,12 +10267,12 @@ static int nl80211_set_regulatory_flags(struct phy_info_arg *results)
 
     return nl80211_send_and_recv(msg, nl80211_get_reg, results, NULL, NULL);
 }
-#endif
+#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
 
 struct hostapd_hw_modes *
 wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_domain)
 {
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     struct nl_msg *msg; 
     struct phy_info_arg result = {
         .num_modes = num_modes,
@@ -10333,7 +10327,7 @@ wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_dom
         nl80211_dump_chan_list(modes, *num_modes);
         return modes;
     }
-#endif
+#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
     return NULL;
 }
 
@@ -12620,6 +12614,176 @@ static int nl80211_set_channel_dfs_state(void *priv,
 }
 #endif
 
+#if HOSTAPD_VERSION >= 210 // 2.10
+static size_t wifi_drv_get_rnr_colocation_len(void *priv, size_t *current_len)
+{
+    int tbtt_count = 0;
+    wifi_radio_info_t *radio;
+    struct hostapd_data *hapd;
+    size_t i, total_len = 0, len = *current_len;
+    wifi_interface_info_t *interface = (wifi_interface_info_t *)priv;
+
+    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d failed to get radio for index: %d\n", __func__, __LINE__,
+            interface->vap_info.radio_index);
+        return 0;
+    }
+
+    if (radio->oper_param.band == WIFI_FREQUENCY_6_BAND) {
+        return 0;
+    }
+
+    for (i = 0; i < g_wifi_hal.num_radios; i++) {
+        radio = get_radio_by_rdk_index(i);
+        if (radio && radio->oper_param.band == WIFI_FREQUENCY_6_BAND) {
+            break;
+        }
+    }
+
+    if (i == g_wifi_hal.num_radios) {
+        return 0;
+    }
+
+    interface = hash_map_get_first(radio->interface_map);
+    while (interface) {
+        if (!len || len + RNR_TBTT_HEADER_LEN + RNR_TBTT_INFO_LEN > 255) {
+            len = RNR_HEADER_LEN;
+            total_len += RNR_HEADER_LEN;
+        }
+
+        len += RNR_TBTT_HEADER_LEN;
+        total_len += RNR_TBTT_HEADER_LEN;
+
+        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+        for (;interface; interface = hash_map_get_next(radio->interface_map, interface)) {
+
+            hapd = &interface->u.ap.hapd;
+            if (!hapd->conf || !hapd->started) {
+                continue;
+            }
+
+            if (len + RNR_TBTT_INFO_LEN > 255 || tbtt_count >= RNR_TBTT_INFO_COUNT_MAX) {
+                break;
+            }
+
+            len += RNR_TBTT_INFO_LEN;
+            total_len += RNR_TBTT_INFO_LEN;
+            tbtt_count++;
+        }
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+    }
+
+    if (!tbtt_count) {
+        total_len = 0;
+    } else {
+        *current_len = len;
+    }
+
+    return total_len;
+}
+
+static u8* wifi_drv_get_rnr_colocation_ie(void *priv, u8 *eid, size_t *current_len)
+{
+    wifi_radio_info_t *radio;
+    struct hostapd_data *hapd;
+    size_t i, len = *current_len;
+    u8 bss_param, tbtt_count = 0;
+    u8 *tbtt_count_pos, *eid_start = eid, *size_offset = eid - len + 1;
+    wifi_interface_info_t *interface = (wifi_interface_info_t *)priv;
+
+    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d failed to get radio for index: %d\n", __func__, __LINE__,
+            interface->vap_info.radio_index);
+        return eid_start;
+    }
+
+    if (radio->oper_param.band == WIFI_FREQUENCY_6_BAND) {
+        return eid_start;
+    }
+
+    for (i = 0; i < g_wifi_hal.num_radios; i++) {
+        radio = get_radio_by_rdk_index(i);
+        if (radio && radio->oper_param.band == WIFI_FREQUENCY_6_BAND) {
+            break;
+        }
+    }
+
+    if (i == g_wifi_hal.num_radios) {
+        return eid_start;
+    }
+
+    interface = hash_map_get_first(radio->interface_map);
+    while (interface) {
+        if (!len || len + RNR_TBTT_HEADER_LEN + RNR_TBTT_INFO_LEN > 255) {
+            eid_start = eid;
+            *eid++ = WLAN_EID_REDUCED_NEIGHBOR_REPORT;
+            size_offset = eid++;
+            len = RNR_HEADER_LEN;
+            tbtt_count = 0;
+        }
+
+        tbtt_count_pos = eid++;
+        *eid++ = RNR_TBTT_INFO_LEN;
+        *eid++ = radio->oper_param.op_class;
+        *eid++ = radio->oper_param.channel;
+        len += RNR_TBTT_HEADER_LEN;
+
+        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+        for (;interface; interface = hash_map_get_next(radio->interface_map, interface)) {
+
+            bss_param = 0;
+            hapd = &interface->u.ap.hapd;
+
+            if (!hapd->conf || !hapd->started) {
+                continue;
+            }
+
+            if (len + RNR_TBTT_INFO_LEN > 255 || tbtt_count >= RNR_TBTT_INFO_COUNT_MAX) {
+                break;
+            }
+
+            *eid++ = RNR_NEIGHBOR_AP_OFFSET_UNKNOWN;
+            memcpy(eid, hapd->conf->bssid, ETH_ALEN);
+            eid += ETH_ALEN;
+            memcpy(eid, &hapd->conf->ssid.short_ssid, 4);
+            eid += 4;
+
+            bss_param |= RNR_BSS_PARAM_MULTIPLE_BSSID;
+
+            if (is_wifi_hal_vap_private(interface->vap_info.vap_index)) {
+                bss_param |= RNR_BSS_PARAM_TRANSMITTED_BSSID;
+            }
+
+            if (is_6ghz_op_class(hapd->iconf->op_class) &&
+                hapd->conf->unsol_bcast_probe_resp_interval) {
+                bss_param |= RNR_BSS_PARAM_UNSOLIC_PROBE_RESP_ACTIVE;
+            }
+
+            bss_param |= RNR_BSS_PARAM_CO_LOCATED | RNR_BSS_PARAM_MEMBER_CO_LOCATED_ESS;
+
+            *eid++ = bss_param;
+            *eid++ = RNR_20_MHZ_PSD_MAX_TXPOWER - 1;
+            len += RNR_TBTT_INFO_LEN;
+            tbtt_count += 1;
+        }
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+        *tbtt_count_pos = RNR_TBTT_INFO_COUNT(tbtt_count - 1);
+        *size_offset = (eid - size_offset) - 1;
+    }
+
+    if (tbtt_count == 0) {
+        return eid_start;
+    }
+
+    *current_len = len;
+
+    return eid;
+}
+#endif
+
 const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .name = "nl80211",
     .desc = "Linux nl80211/cfg80211",
@@ -12768,5 +12932,9 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .radius_eap_failure = wifi_drv_send_radius_eap_failure,
 #ifdef CMXB7_PORT
     .set_chan_dfs_state = nl80211_set_channel_dfs_state,
+#endif
+#if HOSTAPD_VERSION >= 210 // 2.10
+    .get_rnr_colocation_len = wifi_drv_get_rnr_colocation_len,
+    .get_rnr_colocation_ie = wifi_drv_get_rnr_colocation_ie,
 #endif
 };

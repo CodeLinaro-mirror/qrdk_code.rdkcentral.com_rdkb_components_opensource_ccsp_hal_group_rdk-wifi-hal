@@ -853,6 +853,37 @@ static int get_mld_id_for_ap(int ap_index)
 }
 #endif /* CONFIG_IEEE80211BE */
 
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT)
+static struct hostapd_channel_data *hw_mode_get_channel(struct hostapd_hw_modes *mode, int freq,
+    int *chan)
+{
+    for (int i = 0; i < mode->num_channels; i++) {
+        struct hostapd_channel_data *ch = &mode->channels[i];
+
+        if (ch->freq == freq) {
+            if (chan) {
+                *chan = ch->chan;
+            }
+            return ch;
+        }
+    }
+
+    return NULL;
+}
+
+static struct hostapd_hw_modes *get_hw_mode(struct hostapd_iface *iface)
+{
+    for (int i = 0; i < iface->num_hw_features; i++) {
+        if (iface->hw_features[i].mode == iface->conf->hw_mode && iface->freq > 0 &&
+            hw_mode_get_channel(&iface->hw_features[i], iface->freq, NULL)) {
+            return &iface->hw_features[i];
+        }
+    }
+
+    return NULL;
+}
+#endif
+
 int update_hostap_bss(wifi_interface_info_t *interface)
 {
     struct hostapd_bss_config   *conf;
@@ -881,6 +912,8 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     conf->ctrl_interface = interface->ctrl_interface;
     strcpy(conf->ctrl_interface, "/var/run/hostapd");
     conf->ctrl_interface_gid_set = 1;
+
+    memcpy(conf->bssid, interface->mac, sizeof(interface->mac));
 
     memset(conf->ssid.ssid, 0, sizeof(conf->ssid.ssid));
     strcpy(conf->ssid.ssid, vap->u.bss_info.ssid);
@@ -1212,13 +1245,16 @@ int update_hostap_iface_flags(wifi_interface_info_t *interface)
     iface = &interface->u.ap.iface;
 
     iface->drv_flags = radio->driver_data.capa.flags;
-    iface->drv_flags |= WPA_DRIVER_FLAGS_INACTIVITY_TIMER;
     iface->drv_flags |= WPA_DRIVER_FLAGS_EAPOL_TX_STATUS;
     iface->drv_flags |= WPA_DRIVER_FLAGS_AP_MLME;
     iface->drv_flags |= WPA_DRIVER_FLAGS_AP_CSA;
     // XXX: Such ability should be retrieved during NL80211_CMD_GET_WIPHY
     if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_PROBE_RESP_OFFLOAD) {
         iface->drv_flags |= WPA_DRIVER_FLAGS_PROBE_RESP_OFFLOAD;
+    }
+
+    if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_STA_INACTIVITY_TIMER) {
+        iface->drv_flags |= WPA_DRIVER_FLAGS_INACTIVITY_TIMER;
     }
 
     return 0;
@@ -1236,7 +1272,8 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     unsigned int i;
     static const int basic_rates_a[] = { 60, 120, 240, -1 };
     static const int basic_rates_b[] = { 10, 20, -1 };
-    static const int basic_rates_g[] = { 10, 20, 55, 110, -1 };
+    static const int basic_rates_g[] = { 60, 120, 240, -1 };
+    static const int basic_rates_bg[] = { 10, 20, 55, 110, -1 };
     struct hostapd_hw_modes *mode;
     struct hostapd_rate_data *rate;
     unsigned int global_op_class;
@@ -1247,7 +1284,10 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     int *preassoc_supp_rates={0};
     char basic_buf[32] = {0};
     char supp_buf[32] ={0};
-    
+#ifdef CONFIG_IEEE80211AX
+    struct he_capabilities *drv_he_cap;
+#endif
+
     if (interface == NULL) {
         return RETURN_ERR;
     }
@@ -1307,8 +1347,21 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         return RETURN_ERR;
     }
 
-    iface->current_mode = &radio->hw_modes[band];
     iface->basic_rates = radio->basic_rates[band];
+
+    get_coutry_str_from_code(param->countryCode, country);
+    iface->freq = ieee80211_chan_to_freq(country, param->op_class, param->channel);
+
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT)
+    iface->current_mode = get_hw_mode(iface);
+    if (iface->current_mode == NULL) {
+        wifi_hal_error_print("%s:%d failed to get mode, interface: %s hw mode: %d, freq: %d\n",
+            __func__, __LINE__, interface->name, iface->conf->hw_mode, iface->freq);
+        return RETURN_ERR;
+    }
+#else
+    iface->current_mode = &radio->hw_modes[band];
+#endif
     mode = iface->current_mode;
 
     if ((strlen (vap->u.bss_info.preassoc.supported_data_transmit_rates) > 0) && strcmp(vap->u.bss_info.preassoc.supported_data_transmit_rates, "disabled")) {
@@ -1332,8 +1385,8 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     else {
         iface->current_rates = radio->rate_data[band];
     }
-    wifi_hal_info_print("%s:%d: Interface: %s band: %d mode:%p has %d rates\n", __func__, __LINE__, 
-        interface->name, band, mode, mode->num_rates);
+    wifi_hal_info_print("%s:%d: Interface: %s band: %d mode:%p (%d) has %d rates\n", __func__,
+        __LINE__, interface->name, band, mode, mode->mode, mode->num_rates);
 
     if ((param->variant & WIFI_80211_VARIANT_G) && !(param->variant & WIFI_80211_VARIANT_B)) {
         memcpy(radio->basic_rates[band], basic_rates_g, sizeof(basic_rates_g));
@@ -1345,7 +1398,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         memcpy(radio->basic_rates[band], basic_rates_a, sizeof(basic_rates_a));
         mode->mode = HOSTAPD_MODE_IEEE80211A;
     } else if (band == NL80211_BAND_2GHZ) {
-        memcpy(radio->basic_rates[band], basic_rates_g, sizeof(basic_rates_g));
+        memcpy(radio->basic_rates[band], basic_rates_bg, sizeof(basic_rates_bg));
         mode->mode = HOSTAPD_MODE_IEEE80211G;
     } else {
         memcpy(radio->basic_rates[band], basic_rates_a, sizeof(basic_rates_a));
@@ -1357,8 +1410,8 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     */
 #endif
 
-    wifi_hal_info_print("%s:%d: Interface: %s band: %d mode:%p has %d rates\n", __func__, __LINE__, 
-        interface->name, band, mode, mode->num_rates);   
+    wifi_hal_info_print("%s:%d: Interface: %s band: %d mode:%p (%d) has %d rates\n", __func__,
+        __LINE__, interface->name, band, mode, mode->mode, mode->num_rates);
     iface->num_rates = 0; 
     for (i = 0; i < mode->num_rates; i++) {
 /*
@@ -1400,9 +1453,6 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         iface->num_rates++;
     }
 
-    get_coutry_str_from_code(param->countryCode, country);
-
-    iface->freq = ieee80211_chan_to_freq(country, param->op_class, param->channel);
     cf1 = iface->freq;
     freq1 = cf1;
 
@@ -1453,29 +1503,35 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         interface->u.ap.iface_initialized = true;
     }
 
-#if defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     iface->drv_flags = radio->driver_data.capa.flags;
-    //iface->drv_flags |= WPA_DRIVER_FLAGS_INACTIVITY_TIMER;
+
+    iface->conf->ht_capab = iface->current_mode->ht_capab;
+    iface->conf->vht_capab = iface->current_mode->vht_capab;
+
+    /* By default, use the per-radio values */
+    iface->extended_capa = radio->driver_data.extended_capa;
+    iface->extended_capa_mask = radio->driver_data.extended_capa_mask;
+    iface->extended_capa_len = radio->driver_data.extended_capa_len;
+#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+
     iface->drv_flags |= WPA_DRIVER_FLAGS_EAPOL_TX_STATUS;
     iface->drv_flags |= WPA_DRIVER_FLAGS_AP_MLME;
     iface->drv_flags |= WPA_DRIVER_FLAGS_AP_CSA;
+
     // XXX: Such ability should be retrieved during NL80211_CMD_GET_WIPHY
     if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_PROBE_RESP_OFFLOAD) {
         iface->drv_flags |= WPA_DRIVER_FLAGS_PROBE_RESP_OFFLOAD;
     }
 
-    //iface->current_mode = NULL;
-    for (int i = 0; i < iface->num_hw_features; i++) {
-        struct hostapd_hw_modes *mode = &iface->hw_features[i];
-
-        if (mode->mode == iface->conf->hw_mode) {
-            iface->current_mode = mode;
-            break;
-        }
+    if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_STA_INACTIVITY_TIMER) {
+        iface->drv_flags |= WPA_DRIVER_FLAGS_INACTIVITY_TIMER;
     }
 
-    iface->conf->ht_capab = iface->current_mode->ht_capab;
-    iface->conf->vht_capab = iface->current_mode->vht_capab;
+    iface->conf->ht_capab &= ~HT_CAP_INFO_SUPP_CHANNEL_WIDTH_SET;
+    if (param->channelWidth >= WIFI_CHANNELBANDWIDTH_40MHZ) {
+        iface->conf->ht_capab |= HT_CAP_INFO_SUPP_CHANNEL_WIDTH_SET;
+    }
 
     iface->conf->vht_capab &= ~VHT_CAP_SUPP_CHAN_WIDTH_MASK;
     if (param->channelWidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
@@ -1487,24 +1543,30 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         iface->conf->ht_capab &= ~HT_CAP_INFO_TX_STBC;
         iface->conf->vht_capab &= ~VHT_CAP_TXSTBC;
     }
-    /* By default, use the per-radio values */
-    iface->extended_capa = radio->driver_data.extended_capa;
-    iface->extended_capa_mask = radio->driver_data.extended_capa_mask;
-    iface->extended_capa_len = radio->driver_data.extended_capa_len;
-#else
-    iface->drv_flags = WPA_DRIVER_FLAGS_INACTIVITY_TIMER;
-    iface->drv_flags |= WPA_DRIVER_FLAGS_EAPOL_TX_STATUS;
-    iface->drv_flags |= WPA_DRIVER_FLAGS_AP_MLME;
-    iface->drv_flags |= WPA_DRIVER_FLAGS_AP_CSA;
-    // XXX: Such ability should be retrieved during NL80211_CMD_GET_WIPHY
-    if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_PROBE_RESP_OFFLOAD) {
-        iface->drv_flags |= WPA_DRIVER_FLAGS_PROBE_RESP_OFFLOAD;
-    }
 
-    if (iface->current_mode->vht_capab & VHT_CAP_SUPP_CHAN_WIDTH_160MHZ) {
-        iface->conf->vht_capab |= VHT_CAP_SUPP_CHAN_WIDTH_160MHZ;
+#ifdef CONFIG_IEEE80211AX
+    drv_he_cap = &iface->current_mode->he_capab[IEEE80211_MODE_AP];
+    iface->conf->he_phy_capab.he_mu_beamformer =
+        !!(drv_he_cap->phy_cap[HE_PHYCAP_MU_BEAMFORMER_CAPAB_IDX] & HE_PHYCAP_MU_BEAMFORMER_CAPAB);
+    iface->conf->he_phy_capab.he_su_beamformer =
+        !!(drv_he_cap->phy_cap[HE_PHYCAP_SU_BEAMFORMER_CAPAB_IDX] & HE_PHYCAP_SU_BEAMFORMER_CAPAB);
+    iface->conf->he_phy_capab.he_su_beamformee =
+        !!(drv_he_cap->phy_cap[HE_PHYCAP_SU_BEAMFORMEE_CAPAB_IDX] & HE_PHYCAP_SU_BEAMFORMEE_CAPAB);
+#if HOSTAPD_VERSION >= 210
+    iface->conf->he_6ghz_max_ampdu_len_exp =
+        (drv_he_cap->he_6ghz_capa & HE_6GHZ_BAND_CAP_MAX_AMPDU_LEN_EXP_MASK) >>
+        HE_6GHZ_BAND_CAP_MAX_AMPDU_LEN_EXP_SHIFT;
+    iface->conf->he_6ghz_max_mpdu =
+        (drv_he_cap->he_6ghz_capa & HE_6GHZ_BAND_CAP_MAX_MPDU_LEN_MASK) >>
+        HE_6GHZ_BAND_CAP_MAX_MPDU_LEN_SHIFT;
+
+    if (radio->oper_param.band == WIFI_FREQUENCY_2_4_BAND) {
+        iface->conf->he_2ghz_40mhz_width_allowed =
+            param->channelWidth == WIFI_CHANNELBANDWIDTH_40MHZ;
     }
-#endif // CMXB7_PORT && VNTXER5_PORT
+#endif
+#endif
+
     if(preassoc_supp_rates) {
       os_free(preassoc_supp_rates);
       preassoc_supp_rates = NULL;
@@ -1615,6 +1677,12 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
 
     struct hostapd_config   *iconf;
     wifi_radio_operationParam_t *param;
+#ifdef CONFIG_IEEE80211AX
+    struct ieee80211_he_mu_edca_parameter_set he_mu_edca = { 0x4, { 0x00, 0xa4, 0x08 },
+        { 0x20, 0xa4, 0x08 }, { 0x40, 0x43, 0x08 }, { 0x60, 0x32, 0x08 } };
+    struct ieee80211_he_mu_edca_parameter_set he_mu_edca_6g = { 0x8, { 0x00, 0xa4, 0x08 },
+        { 0x20, 0xa4, 0x08 }, { 0x40, 0x43, 0x08 }, { 0x60, 0x32, 0x08 } };
+#endif
 
     param = &radio->oper_param;
 
@@ -1625,10 +1693,10 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     iconf->beacon_int = param->beaconInterval;
     iconf->rts_threshold = 2347; /* use driver default: 2347 */
     iconf->fragm_threshold = 2346; /* user driver default: 2346 */
-    /* Set to invalid value means do not add Power Constraint IE */
-    iconf->local_pwr_constraint = -1;
 
-    iconf->spectrum_mgmt_required = 0;
+    iconf->local_pwr_constraint = 0;
+    iconf->spectrum_mgmt_required = 1;
+
     iconf->wmm_ac_params[0] = ac_be;
     iconf->wmm_ac_params[1] = ac_bk;
     iconf->wmm_ac_params[2] = ac_vi;
@@ -1639,7 +1707,7 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     iconf->tx_queue[2] = txq_be;
     iconf->tx_queue[3] = txq_bk;
 
-#ifndef CMXB7_PORT
+#if !defined(CONFIG_HW_CAPABILITIES) && !defined(CMXB7_PORT)
     iconf->ht_capab = HT_CAP_INFO_SMPS_DISABLED;
 #endif
     iconf->ap_table_max_size = 255;
@@ -1654,16 +1722,31 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
 #endif /* CONFIG_ACS */
 
 #ifdef CONFIG_IEEE80211AX
-//Not defined
-    iconf->he_op.he_rts_threshold = HE_OPERATION_RTS_THRESHOLD_MASK >>
-        HE_OPERATION_RTS_THRESHOLD_OFFSET;
+    iconf->he_op.he_rts_threshold = 0;
+    iconf->he_op.he_default_pe_duration = 4;
+#if HOSTAPD_VERSION >= 210
+    iconf->he_op.he_er_su_disable = 1;
+    iconf->he_op.he_bss_color_disabled = 1;
+    iconf->he_op.he_cohosted_bss = radio->oper_param.band != WIFI_FREQUENCY_6_BAND;
+    iconf->he_op.he_max_cohosted_bssid = 3;
+    iconf->reg_def_cli_eirp = 24 * 2; // 24 dBm
+
     /* Set default basic MCS/NSS set to single stream MCS 0-7 */
     iconf->he_op.he_basic_mcs_nss_set = 0xfffc;
+#endif
+    if (radio->oper_param.band == WIFI_FREQUENCY_6_BAND) {
+        memcpy(&iconf->he_mu_edca.he_qos_info, &he_mu_edca_6g, sizeof(he_mu_edca_6g));
+    } else {
+        memcpy(&iconf->he_mu_edca.he_qos_info, &he_mu_edca, sizeof(he_mu_edca));
+    }
 #endif /* CONFIG_IEEE80211AX */
+#if HOSTAPD_VERSION >= 210
+    iconf->vht_oper_basic_mcs_set = 0;
 
-    /* The third octet of the country string uses an ASCII space character
-     * by default to indicate that the regulations encompass all
-     * environments for the current frequency band in the country. */
+    iconf->ht_rifs = radio->oper_param.band == WIFI_FREQUENCY_2_4_BAND;
+#endif
+    iconf->obss_interval = 300;
+
     iconf->rssi_reject_assoc_rssi = 0;
     iconf->rssi_reject_assoc_timeout = 3;
 
@@ -1677,10 +1760,16 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
 
     iconf->acs = param->autoChannelEnabled;
     iconf->channel = param->channel;
+#if HOSTAPD_VERSION >= 210
+    iconf->op_class = param->op_class;
+#endif
 
     get_coutry_str_from_oper_params(param, iconf->country);
+    // use global operating class in country info
+    iconf->country[2] = 0x04;
 
-    wifi_hal_dbg_print("%s:%d:channel:%d country:%s\n", __func__, __LINE__, iconf->channel, iconf->country);
+    wifi_hal_dbg_print("%s:%d: channel: %d country: %.2s\n", __func__, __LINE__, iconf->channel,
+        iconf->country);
 
     iconf->ieee80211n = 0;
     iconf->ieee80211ac = 0;
@@ -1705,7 +1794,11 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     }
 
     if (param->variant & WIFI_80211_VARIANT_N) {
-        iconf->hw_mode = HOSTAPD_MODE_IEEE80211ANY;
+        if (param->band == WIFI_FREQUENCY_2_4_BAND) {
+            iconf->hw_mode = HOSTAPD_MODE_IEEE80211G;
+        } else {
+            iconf->hw_mode = HOSTAPD_MODE_IEEE80211A;
+        }
         iconf->ieee80211n = 1;
         //iconf->require_ht = 1;
     }
@@ -1784,7 +1877,20 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     }
 
     hostapd_set_oper_chwidth(iconf, bandwidth);
-    
+
+#ifdef CONFIG_IEEE80211AX
+#if HOSTAPD_VERSION >= 210
+    if (param->band == WIFI_FREQUENCY_2_4_BAND) {
+        iconf->he_2ghz_40mhz_width_allowed = param->channelWidth == WIFI_CHANNELBANDWIDTH_40MHZ;
+    }
+#endif
+#endif
+
+    iconf->ht_capab &= ~HT_CAP_INFO_SUPP_CHANNEL_WIDTH_SET;
+    if (param->channelWidth >= WIFI_CHANNELBANDWIDTH_40MHZ) {
+        iconf->ht_capab |= HT_CAP_INFO_SUPP_CHANNEL_WIDTH_SET;
+    }
+
     iconf->vht_capab &= ~VHT_CAP_SUPP_CHAN_WIDTH_MASK;
     if (param->channelWidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
         iconf->vht_capab |= VHT_CAP_SUPP_CHAN_WIDTH_160MHZ;
@@ -2389,6 +2495,7 @@ void update_eapol_sm_params(wifi_interface_info_t *interface)
 
 void start_bss(wifi_interface_info_t *interface)
 {
+    int ret;
     struct hostapd_data     *hapd;
     struct hostapd_bss_config *conf;
     //struct hostapd_iface *iface;
@@ -2404,10 +2511,15 @@ void start_bss(wifi_interface_info_t *interface)
     wifi_hal_dbg_print("%s:%d:ssid info ssid len:%zu\n", __func__, __LINE__, conf->ssid.ssid_len);
     //my_print_hex_dump(conf->ssid.ssid_len, conf->ssid.ssid);
 #if HOSTAPD_VERSION >= 211 //2.11
-    hostapd_setup_bss(hapd, 1, true);
+    ret = hostapd_setup_bss(hapd, 1, true);
 #else
-    hostapd_setup_bss(hapd, 1);
+    ret = hostapd_setup_bss(hapd, 1);
 #endif
 
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    if (ret < 0) {
+        wifi_hal_error_print("%s:%d: interface:%s failed to start bss\n",  __func__, __LINE__,
+            interface->name);
+    }
 }

@@ -1169,6 +1169,7 @@ int wifi_setApRetrylimit(void *priv)
 
 int platform_flags_init(int *flags)
 {
+    *flags = PLATFORM_FLAGS_PROBE_RESP_OFFLOAD | PLATFORM_FLAGS_STA_INACTIVITY_TIMER;
     return 0;
 }
 

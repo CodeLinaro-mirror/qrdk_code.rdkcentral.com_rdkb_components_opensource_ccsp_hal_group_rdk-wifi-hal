@@ -490,6 +490,7 @@ typedef enum {
     PLATFORM_FLAGS_CONTROL_PORT_FRAME      = 0x1 << 1,
     PLATFORM_FLAGS_PROBE_RESP_OFFLOAD      = 0x1 << 2,
     PLATFORM_FLAGS_UPDATE_WIPHY_ON_PRIMARY = 0x1 << 3,
+    PLATFORM_FLAGS_STA_INACTIVITY_TIMER    = 0x1 << 4,
 } wifi_hal_platform_flags_t;
 
 #if HAL_IPC

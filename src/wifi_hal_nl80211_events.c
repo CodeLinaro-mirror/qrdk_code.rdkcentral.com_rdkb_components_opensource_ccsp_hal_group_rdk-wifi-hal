@@ -546,19 +546,10 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
     wifi_channel_change_event_t radio_channel_param;
     int l_channel_width, op_class;
     enum nl80211_radar_event event_type = 0;
-    unsigned int *p_prev_channel, *p_prev_channelWidth;
+    u8 seg0_idx = 0, seg1_idx = 0;
 
-    p_prev_channel      = &g_wifi_hal.radio_info[interface->vap_info.radio_index].prev_channel;
-    p_prev_channelWidth = &g_wifi_hal.radio_info[interface->vap_info.radio_index].prev_channelWidth;
-
-    wifi_hal_dbg_print("%s:%d: wifi_chan_event_type:%d \n", __func__, __LINE__, wifi_chan_event_type);
-
-    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-    if (wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED && interface->u.ap.hapd.csa_in_progress) {
-        hostapd_cleanup_cs_params(&interface->u.ap.hapd);
-        ieee802_11_set_beacon(&interface->u.ap.hapd);
-    }
-    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+    wifi_hal_dbg_print("%s:%d: wifi_chan_event_type: %d interface: %s\n", __func__, __LINE__,
+        wifi_chan_event_type, interface->name);
 
     memset(&radio_channel_param, 0, sizeof(radio_channel_param));
 
@@ -616,14 +607,6 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
         return;
     }
 
-    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-    if ((wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED) && (interface->u.ap.hapd.iconf != NULL)) {
-        if (interface->u.ap.hapd.iconf->channel != channel) {
-            interface->u.ap.hapd.iconf->channel = channel;
-        }
-    }
-    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-
     switch (bw) {
     case NL80211_CHAN_WIDTH_20:
         l_channel_width = WIFI_CHANNELBANDWIDTH_20MHZ;
@@ -646,36 +629,62 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
         break;
     }
 
-    if ((wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED) && ((*p_prev_channel == channel)
-                             && (*p_prev_channelWidth == l_channel_width))) {
-        return;
-    } else {
-        wifi_hal_dbg_print("%s:%d: ifidx:%d vap_name:%s on radio:%d channel:%d freq:%d bandwidth:%d cf1:%d cf2:%d ",
-            __func__, __LINE__, ifidx, interface->vap_info.vap_name, interface->vap_info.radio_index, channel, freq, bw, cf1, cf2);
-        wifi_hal_dbg_print("channelType:%d wifi_chan_event_type:%d radar_event_type %d\n",
-            ch_type, wifi_chan_event_type, event_type);
-    }
-
-    memcpy(&tmp_radio_param,radio_param,sizeof(wifi_radio_operationParam_t));
-    if (wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED)
-    {
-        tmp_radio_param.channelWidth = l_channel_width;
-        tmp_radio_param.channel = channel;
-    }
+    memcpy(&tmp_radio_param, radio_param, sizeof(wifi_radio_operationParam_t));
+    tmp_radio_param.channelWidth = l_channel_width;
+    tmp_radio_param.channel = channel;
 
     if ((op_class = get_op_class_from_radio_params(&tmp_radio_param)) == -1) {
-        wifi_hal_error_print("%s:%d: could not find op_class for radio index:%d\n", __func__, __LINE__, interface->vap_info.radio_index);
+        wifi_hal_error_print("%s:%d: failed to get op class for channel: %d, width: %d,"
+            "country: %d\n", __func__, __LINE__, tmp_radio_param.channel,
+            tmp_radio_param.channelWidth, tmp_radio_param.countryCode);
         return;
     }
 
-    if (wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED)
-    {
-        radio_param->channelWidth = l_channel_width;
+    wifi_hal_dbg_print("%s:%d: ifidx: %d vap_name: %s radio: %d channel: %d freq: %d bandwidth: %d "
+        "cf1: %d cf2: %d op class: %d channel type: %d radar event type: %d\n", __func__, __LINE__,
+        ifidx, interface->vap_info.vap_name, interface->vap_info.radio_index, channel, freq, bw,
+        cf1, cf2, op_class, ch_type, event_type);
+
+    if (wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED) {
         radio_param->channel = channel;
+        radio_param->channelWidth = l_channel_width;
         radio_param->op_class = op_class;
-        *p_prev_channel = channel;
-        *p_prev_channelWidth = l_channel_width;
+
+        if (interface->vap_info.vap_mode == wifi_vap_mode_ap &&
+            (interface->u.ap.hapd.csa_in_progress || interface->u.ap.hapd.iface->freq != freq)) {
+            pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+            if (interface->u.ap.hapd.iconf != NULL) {
+                interface->u.ap.hapd.iconf->channel = channel;
+#if HOSTAPD_VERSION >= 210
+                interface->u.ap.hapd.iconf->op_class = op_class;
+#endif
+                ieee80211_freq_to_chan(cf1, &seg0_idx);
+                ieee80211_freq_to_chan(cf2, &seg1_idx);
+                hostapd_set_oper_centr_freq_seg0_idx(interface->u.ap.hapd.iconf, seg0_idx);
+                hostapd_set_oper_centr_freq_seg1_idx(interface->u.ap.hapd.iconf, seg1_idx);
+            }
+
+            if (interface->u.ap.hapd.iface != NULL) {
+                interface->u.ap.hapd.iface->freq = freq;
+            }
+
+            if (interface->u.ap.hapd.csa_in_progress) {
+                hostapd_cleanup_cs_params(&interface->u.ap.hapd);
+            }
+
+            if (interface->beacon_set) {
+                ieee802_11_set_beacon(&interface->u.ap.hapd);
+            }
+            pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+        }
     }
+
+    if (wifi_chan_event_type == WIFI_EVENT_CHANNELS_CHANGED && radio->prev_channel == channel &&
+        radio->prev_channelWidth == l_channel_width) {
+        return;
+    }
+    radio->prev_channel = channel;
+    radio->prev_channelWidth = l_channel_width;
 
     if ((callbacks != NULL) && (callbacks->channel_change_event_callback)) {
         radio_channel_param.radioIndex = interface->vap_info.radio_index;
