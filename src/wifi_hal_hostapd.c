@@ -615,7 +615,11 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 
         case wifi_encryption_aes:
 #ifdef CONFIG_IEEE80211BE
-            conf->wpa_pairwise = wpa_parse_cipher("CCMP GCMP-256");
+            if (sec->mode != wifi_security_mode_wpa2_enterprise && sec->mode != wifi_security_mode_wpa3_enterprise) {
+                conf->wpa_pairwise = wpa_parse_cipher("CCMP GCMP-256");
+            } else {
+                conf->wpa_pairwise = wpa_parse_cipher("CCMP");
+            }
 #else
             conf->wpa_pairwise = wpa_parse_cipher("CCMP");
 #endif
