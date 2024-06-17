@@ -4,6 +4,52 @@
 #include "wifi_hal_priv.h"
 #include "wifi_hal.h"
 
+#define NULL_CHAR '\0'
+#define NEW_LINE '\n'
+#define MAX_BUF_SIZE 128
+#define MAX_CMD_SIZE 1024
+#define RPI_LEN_32 32
+
+int wifi_nvram_defaultRead(char *in,char *out);
+int _syscmd(char *cmd, char *retBuf, int retBufSize);
+
+int wifi_nvram_defaultRead(char *in,char *out)
+{
+    char buf[MAX_BUF_SIZE]={'\0'};
+    char cmd[MAX_CMD_SIZE]={'\0'};
+    char *position;
+
+    sprintf(cmd,"grep '%s=' /nvram/wifi_defaults.txt",in);
+    if(_syscmd(cmd,buf,sizeof(buf)) == -1)
+    {
+        wifi_hal_dbg_print("\nError %d:%s:%s\n",__LINE__,__func__,__FILE__);
+        return -1;
+    }
+
+    if (buf[0] == NULL_CHAR)
+        return -1;
+    position = buf;
+    while(*position != NULL_CHAR)
+    {
+        if (*position == NEW_LINE)
+        {
+            *position = NULL_CHAR;
+            break;
+        }
+        position++;
+    }
+    position = strchr(buf, '=');
+    if (position == NULL)
+    {
+        wifi_hal_dbg_print("Line %d: invalid line '%s'",__LINE__, buf);
+        return -1;
+    }
+    *position = NULL_CHAR;
+    position++;
+    strncpy(out,position,strlen(position)+1);
+    return 0; 
+}
+
 int platform_pre_init()
 {
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
@@ -33,7 +79,24 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
 
 int platform_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 {
+    char output_val[RPI_LEN_32];
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
+
+    if (map == NULL)
+    {
+        wifi_hal_dbg_print("%s:%d: wifi_vap_info_map_t *map is NULL \n", __func__, __LINE__);
+    }
+    for (index = 0; index < map->num_vaps; index++)
+    {
+      if (map->vap_array[index].vap_mode == wifi_vap_mode_ap)
+      {
+	//   Assigning default radius values 
+	    wifi_nvram_defaultRead("radius_s_port",output_val);
+	    map->vap_array[index].u.bss_info.security.u.radius.s_port = atoi(output_val);
+	    wifi_nvram_defaultRead("radius_s_ip",map->vap_array[index].u.bss_info.security.u.radius.s_ip);
+	    wifi_nvram_defaultRead("radius_key",map->vap_array[index].u.bss_info.security.u.radius.s_key);
+      }
+    } 
     return 0;
 }
 
@@ -57,9 +120,9 @@ int nvram_get_current_security_mode(wifi_security_modes_t *security_mode,int vap
 
 int platform_get_keypassphrase_default(char *password, int vap_index)
 {
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);   
-    /*password is not sensitive,won't grant access to real devices*/
-    strcpy(password,"rdk@1234");
+    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);  
+    /*password is not sensitive,won't grant access to real devices*/ 
+    wifi_nvram_defaultRead("rpi_wifi_password",password);
     return 0;
 }
 
@@ -73,8 +136,7 @@ int platform_get_ssid_default(char *ssid, int vap_index)
 int platform_get_wps_pin_default(char *pin)
 {
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);  
-    /* dummy pin value */
-    strcpy(pin,"45276453"); 
+    wifi_nvram_defaultRead("wps_pin",pin);
     return 0;
 }
 
@@ -93,9 +155,9 @@ int platform_get_country_code_default(char *code)
 
 int nvram_get_current_password(char *l_password, int vap_index)
 {
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__); 
-    /*password is not sensitive,won't grant access to real devices*/
-    strcpy(l_password,"rdk@1234");
+    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
+    /*password is not sensitive,won't grant access to real devices*/ 
+    wifi_nvram_defaultRead("rpi_wifi_password",l_password);
     return 0;
 }
 
@@ -169,7 +231,8 @@ int platform_set_offload_mode(void* priv, uint offload_mode)
 
 int platform_get_radius_key_default(char *radius_key)
 {
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
+    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
+    wifi_nvram_defaultRead("radius_key",radius_key);
     return 0;	
 }
 
