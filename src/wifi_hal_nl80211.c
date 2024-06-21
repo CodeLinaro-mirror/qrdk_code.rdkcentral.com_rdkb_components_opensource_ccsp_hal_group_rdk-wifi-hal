@@ -1433,7 +1433,7 @@ static void wifi_hal_steering_check_sta_status(wifi_interface_info_t *interface)
             cli_cfg = &ptr->bm_client_cfg;
             int32_t rssi_change_assoc = WIFI_STEERING_RSSI_UNCHANGED;
             key = to_mac_str(ptr->mac_addr, sta_mac_str);
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(_PLATFORM_RASPBERRYPI_)
             wifi_associated_dev3_t associated_dev;
             memset(&associated_dev, 0, sizeof(associated_dev));
             //wifi_getApDeviceRSSI API is not available on CMXB7 platform. So, we need to use this API to get rssi value.
