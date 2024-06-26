@@ -933,7 +933,7 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
 
             prepare_param_name(param_name, interface_name, "_crypto");
             memset(temp_buff, 0 ,sizeof(temp_buff));
-            if (get_security_encryption_mode_str_from_int(map->vap_array[index].u.bss_info.security.encr, temp_buff) == RETURN_OK) {
+            if (get_security_encryption_mode_str_from_int(map->vap_array[index].u.bss_info.security.encr, map->vap_array[index].vap_index, temp_buff) == RETURN_OK) {
                 set_string_nvram_param(param_name, temp_buff);
             }
 
@@ -1056,7 +1056,7 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
 
             prepare_param_name(param_name, interface_name, "_crypto");
             memset(temp_buff, 0 ,sizeof(temp_buff));
-            if (get_security_encryption_mode_str_from_int(map->vap_array[index].u.sta_info.security.encr, temp_buff) == RETURN_OK) {
+            if (get_security_encryption_mode_str_from_int(map->vap_array[index].u.sta_info.security.encr, map->vap_array[index].vap_index, temp_buff) == RETURN_OK) {
                 set_string_nvram_param(param_name, temp_buff);
             }
 

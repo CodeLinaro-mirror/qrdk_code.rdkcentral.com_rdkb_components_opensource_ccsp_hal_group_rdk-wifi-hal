@@ -1555,9 +1555,11 @@ int get_security_mode_int_from_str(char *security_mode_str,char *mfp_str,wifi_se
         *security_mode = wifi_security_mode_wpa2_personal;
     } else if (strcmp(security_mode_str, "psk psk2") == 0) {
         *security_mode = wifi_security_mode_wpa_wpa2_personal;
-    } else if (strcmp(security_mode_str, "sae") == 0) {
+    } else if ((strstr(security_mode_str, "sae") != NULL) && (strstr(security_mode_str, "psk2") == NULL)) {
+        /* should also take care of "sae sae-ext" case regardless of order */
         *security_mode = wifi_security_mode_wpa3_personal;
-    } else if (strcmp(security_mode_str, "psk2 sae") == 0) {
+    } else if (strstr(security_mode_str, "psk2") && strstr(security_mode_str, "sae")) {
+        /* should also take care of "psk2 sae sae-ext" case regardless of order */
         *security_mode = wifi_security_mode_wpa3_transition;
     } else if (strcmp(security_mode_str, "wpa") == 0) {
         *security_mode = wifi_security_mode_wpa_enterprise;
@@ -1600,11 +1602,19 @@ int get_security_mode_str_from_int(wifi_security_modes_t security_mode, char *se
         break;
 
     case wifi_security_mode_wpa3_personal:
+#ifdef CONFIG_IEEE80211BE
+        strcpy(security_mode_str, "sae sae-ext");
+#else
         strcpy(security_mode_str, "sae");
+#endif
         break;
 
     case wifi_security_mode_wpa3_transition:
+#ifdef CONFIG_IEEE80211BE
+        strcpy(security_mode_str, "sae sae-ext psk2");
+#else
         strcpy(security_mode_str, "psk2 sae");
+#endif
         break;
 
     case wifi_security_mode_wpa_enterprise:
@@ -1631,7 +1641,7 @@ int get_security_mode_str_from_int(wifi_security_modes_t security_mode, char *se
     return RETURN_OK;
 }
 
-int get_security_encryption_mode_str_from_int(wifi_encryption_method_t encryption_mode, char *encryption_mode_str)
+int get_security_encryption_mode_str_from_int(wifi_encryption_method_t encryption_mode, unsigned int vap_index, char *encryption_mode_str)
 {
     switch (encryption_mode) {
     case wifi_encryption_tkip:
@@ -1639,7 +1649,15 @@ int get_security_encryption_mode_str_from_int(wifi_encryption_method_t encryptio
         break;
 
     case wifi_encryption_aes:
+#ifdef CONFIG_IEEE80211BE
+        if (is_wifi_hal_vap_hotspot(vap_index)) {
+            strcpy(encryption_mode_str, "aes");
+        } else {
+            strcpy(encryption_mode_str, "aes+gcmp256");
+        }
+#else
         strcpy(encryption_mode_str, "aes");
+#endif
         break;
 
     case wifi_encryption_aes_tkip:

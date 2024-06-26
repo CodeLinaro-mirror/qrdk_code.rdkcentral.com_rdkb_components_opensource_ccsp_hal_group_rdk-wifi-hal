@@ -7039,11 +7039,11 @@ static void parse_rsn(const uint8_t type, uint8_t len, const uint8_t *data,
                 break;
             case RSN_CIPHER_SUITE_TKIP:
                 bss->sec_mode = add_wpa(bss->sec_mode);
-                bss->enc_method |= wifi_encryption_tkip;
+                bss->enc_method = wifi_encryption_tkip;
                 break;
             case RSN_CIPHER_SUITE_CCMP:
                 bss->sec_mode = add_wpa2(bss->sec_mode);
-                bss->enc_method |= wifi_encryption_aes;
+                bss->enc_method = wifi_encryption_aes;
                 break;
             default:
                 // unsupported combination (can be exteneded in future)
@@ -7076,11 +7076,11 @@ static void parse_rsn(const uint8_t type, uint8_t len, const uint8_t *data,
                     break;
                 case RSN_CIPHER_SUITE_TKIP:
                     bss->sec_mode = add_wpa(bss->sec_mode);
-                    bss->enc_method |= wifi_encryption_tkip;
+                    bss->enc_method = wifi_encryption_tkip;
                     break;
                 case RSN_CIPHER_SUITE_CCMP:
                     bss->sec_mode = add_wpa2(bss->sec_mode);
-                    bss->enc_method |= wifi_encryption_aes;
+                    bss->enc_method = wifi_encryption_aes;
                     break;
                 default:
                     // unsupported combination (can be exteneded in future)
