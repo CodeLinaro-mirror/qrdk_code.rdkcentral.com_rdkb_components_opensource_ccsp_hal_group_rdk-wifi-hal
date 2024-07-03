@@ -457,7 +457,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
         case wifi_security_mode_wpa3_personal:
             conf->wpa_key_mgmt = WPA_KEY_MGMT_SAE;
 #ifdef CONFIG_IEEE80211BE
-            conf->wpa_key_mgmt |= WPA_KEY_MGMT_SAE_EXT_KEY;
+            conf->wpa_key_mgmt |= (conf->disable_11be ? 0 : WPA_KEY_MGMT_SAE_EXT_KEY);
 #endif
             conf->auth_algs = WPA_AUTH_ALG_SAE;
 #if HOSTAPD_VERSION >= 210 //2.10
@@ -467,7 +467,7 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
                        __func__, __LINE__, conf->iface, conf->sae_pwe);
             } else {
 #ifdef CONFIG_IEEE80211BE
-                conf->sae_pwe = 1;
+                conf->sae_pwe = (1 * !conf->disable_11be);
 #else
                 conf->sae_pwe = 0;
 #endif /* CONFIG_IEEE80211BE */
@@ -483,12 +483,12 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
         case wifi_security_mode_wpa3_transition:
             conf->wpa_key_mgmt = WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_SAE;
 #ifdef CONFIG_IEEE80211BE
-            conf->wpa_key_mgmt |= WPA_KEY_MGMT_SAE_EXT_KEY;
+            conf->wpa_key_mgmt |= (conf->disable_11be ? 0 : WPA_KEY_MGMT_SAE_EXT_KEY);
 #endif
             conf->auth_algs = WPA_AUTH_ALG_SAE | WPA_AUTH_ALG_SHARED | WPA_AUTH_ALG_OPEN;
 #if HOSTAPD_VERSION >= 210 //2.10
 #ifdef CONFIG_IEEE80211BE
-            conf->sae_pwe = 2;
+            conf->sae_pwe = (2 * !conf->disable_11be);
 #else
             conf->sae_pwe = 0;
 #endif /* CONFIG_IEEE80211BE*/
@@ -590,15 +590,21 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
             break;
 
         case wifi_encryption_aes:
+            conf->wpa_pairwise = WPA_CIPHER_CCMP;
 #ifdef CONFIG_IEEE80211BE
-            if (sec->mode != wifi_security_mode_wpa2_enterprise && sec->mode != wifi_security_mode_wpa3_enterprise) {
-                conf->wpa_pairwise = wpa_parse_cipher("CCMP GCMP-256");
-            } else {
-                conf->wpa_pairwise = wpa_parse_cipher("CCMP");
+            switch (sec->mode) {
+                case wifi_security_mode_none:
+                case wifi_security_mode_wpa_enterprise:
+                case wifi_security_mode_wpa2_enterprise:
+                case wifi_security_mode_wpa_wpa2_enterprise:
+                case wifi_security_mode_wpa3_enterprise:
+                case wifi_security_mode_enhanced_open:
+                    break;
+                default:
+                    conf->wpa_pairwise |= (conf->disable_11be ? 0 : WPA_CIPHER_GCMP_256);
+                    break;
             }
-#else
-            conf->wpa_pairwise = wpa_parse_cipher("CCMP");
-#endif
+#endif /* CONFIG_IEEE80211BE */
             break;
 
         case wifi_encryption_aes_tkip:
@@ -852,6 +858,10 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     op_param = &radio->oper_param;
 
     conf = &interface->u.ap.conf;
+
+#ifdef CONFIG_IEEE80211BE
+    conf->disable_11be = !radio->iconf.ieee80211be;
+#endif /* CONFIG_IEEE80211BE */
 
     strcpy(conf->iface, interface->name);
     strcpy(conf->bridge, interface->bridge);

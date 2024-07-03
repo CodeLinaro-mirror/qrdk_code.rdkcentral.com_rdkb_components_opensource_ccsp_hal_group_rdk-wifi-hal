@@ -1596,8 +1596,10 @@ int get_security_mode_int_from_str(char *security_mode_str,char *mfp_str,wifi_se
     return RETURN_OK;
 }
 
-int get_security_mode_str_from_int(wifi_security_modes_t security_mode, char *security_mode_str)
+int get_security_mode_str_from_int(wifi_security_modes_t security_mode, unsigned int vap_index, char *security_mode_str)
 {
+    (void)vap_index;
+
     switch (security_mode) {
     case wifi_security_mode_none:
         strcpy(security_mode_str, "None");
@@ -1621,7 +1623,19 @@ int get_security_mode_str_from_int(wifi_security_modes_t security_mode, char *se
 
     case wifi_security_mode_wpa3_personal:
 #ifdef CONFIG_IEEE80211BE
-        strcpy(security_mode_str, "sae sae-ext");
+        {
+            const wifi_interface_info_t * const interface = get_interface_by_vap_index(vap_index);
+            if (NULL == interface) {
+                wifi_hal_error_print("%s:%d NULL pointer!\n", __FUNCTION__, __LINE__);
+                return RETURN_ERR;
+            }
+            if (wifi_vap_mode_ap == interface->vap_info.vap_mode &&
+                !interface->u.ap.conf.disable_11be) {
+                strcpy(security_mode_str, "sae sae-ext");
+            } else {
+                strcpy(security_mode_str, "sae");
+            }
+        }
 #else
         strcpy(security_mode_str, "sae");
 #endif
@@ -1629,7 +1643,19 @@ int get_security_mode_str_from_int(wifi_security_modes_t security_mode, char *se
 
     case wifi_security_mode_wpa3_transition:
 #ifdef CONFIG_IEEE80211BE
-        strcpy(security_mode_str, "sae sae-ext psk2");
+        {
+            const wifi_interface_info_t * const interface = get_interface_by_vap_index(vap_index);
+            if (NULL == interface) {
+                wifi_hal_error_print("%s:%d NULL pointer!\n", __FUNCTION__, __LINE__);
+                return RETURN_ERR;
+            }
+            if (wifi_vap_mode_ap == interface->vap_info.vap_mode &&
+                !interface->u.ap.conf.disable_11be) {
+                strcpy(security_mode_str, "sae sae-ext psk2");
+            } else {
+                strcpy(security_mode_str, "psk2 sae");
+            }
+        }
 #else
         strcpy(security_mode_str, "psk2 sae");
 #endif
@@ -1661,6 +1687,8 @@ int get_security_mode_str_from_int(wifi_security_modes_t security_mode, char *se
 
 int get_security_encryption_mode_str_from_int(wifi_encryption_method_t encryption_mode, unsigned int vap_index, char *encryption_mode_str)
 {
+    (void)vap_index;
+
     switch (encryption_mode) {
     case wifi_encryption_tkip:
         strcpy(encryption_mode_str, "tkip");
@@ -1668,10 +1696,33 @@ int get_security_encryption_mode_str_from_int(wifi_encryption_method_t encryptio
 
     case wifi_encryption_aes:
 #ifdef CONFIG_IEEE80211BE
-        if (is_wifi_hal_vap_hotspot(vap_index)) {
-            strcpy(encryption_mode_str, "aes");
-        } else {
-            strcpy(encryption_mode_str, "aes+gcmp256");
+        {
+            const wifi_interface_info_t * const interface = get_interface_by_vap_index(vap_index);
+            if (NULL == interface) {
+                wifi_hal_error_print("%s:%d NULL pointer!\n", __FUNCTION__, __LINE__);
+                return RETURN_ERR;
+            }
+            int has_gcmp256 = 0;
+            if (wifi_vap_mode_ap == interface->vap_info.vap_mode) {
+                const wifi_security_modes_t security_mode = interface->vap_info.u.bss_info.security.mode;
+                switch (security_mode) {
+                    case wifi_security_mode_none:
+                    case wifi_security_mode_wpa_enterprise:
+                    case wifi_security_mode_wpa2_enterprise:
+                    case wifi_security_mode_wpa_wpa2_enterprise:
+                    case wifi_security_mode_wpa3_enterprise:
+                    case wifi_security_mode_enhanced_open:
+                        break;
+                    default:
+                        has_gcmp256 = !interface->u.ap.conf.disable_11be;
+                        break;
+                }
+            }
+            if (has_gcmp256) {
+                strcpy(encryption_mode_str, "aes+gcmp256");
+            } else {
+                strcpy(encryption_mode_str, "aes");
+            }
         }
 #else
         strcpy(encryption_mode_str, "aes");

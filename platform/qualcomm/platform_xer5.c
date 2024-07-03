@@ -1250,24 +1250,30 @@ int update_hostap_mlo(wifi_interface_info_t *interface) {
     struct hostapd_bss_config *const conf = &interface->u.ap.conf;
     struct hostapd_data *const hapd = &interface->u.ap.hapd;
 
-    //mld_link_macs
-    os_memcpy(conf->mld_link_mac_list.addr, hapd->own_addr, ETH_ALEN);
-    conf->mld_link_mac_list.num_links = 1;
+    if (!conf->disable_11be) {
+        //mld_link_macs
+        os_memcpy(conf->mld_link_mac_list.addr, hapd->own_addr, ETH_ALEN);
+        conf->mld_link_mac_list.num_links = 1;
 
-    //mld_mac_addr
-    os_memcpy(conf->mld_mac_addr, hapd->own_addr, ETH_ALEN);
+        //mld_mac_addr
+        os_memcpy(conf->mld_mac_addr, hapd->own_addr, ETH_ALEN);
 
-    //TODO: TESTME
-    //mld_link_interfaces
-    // os_free(conf->mld_link_interface_list);
-    // conf->mld_link_interface_list = os_zalloc(sizeof(*conf->mld_link_interface_list));
-    // os_memcpy(conf->mld_link_interface_list->ifname[0], interface->name, MAX_IFNAME - 1);
-    // conf->mld_link_interface_list->ifname[0][MAX_IFNAME - 1] = '\0';
-    // conf->mld_link_interface_list->num_links = 1;
+        //TODO: TESTME
+        //mld_link_interfaces
+        // os_free(conf->mld_link_interface_list);
+        // conf->mld_link_interface_list = os_zalloc(sizeof(*conf->mld_link_interface_list));
+        // os_memcpy(conf->mld_link_interface_list->ifname[0], interface->name, MAX_IFNAME - 1);
+        // conf->mld_link_interface_list->ifname[0][MAX_IFNAME - 1] = '\0';
+        // conf->mld_link_interface_list->num_links = 1;
 
-    //mld_link_ids
-    conf->mld_link_id_list.link_id[0] = 0;
-    conf->mld_link_id_list.num_links = 1;
+        //mld_link_ids
+        conf->mld_link_id_list.link_id[0] = 0;
+        conf->mld_link_id_list.num_links = 1;
+    } else {
+        os_memset(&conf->mld_link_mac_list, 0, sizeof(conf->mld_link_mac_list));
+        os_memset(conf->mld_mac_addr, 0, sizeof(conf->mld_mac_addr));
+        os_memset(&conf->mld_link_id_list, 0, sizeof(conf->mld_link_id_list));
+    }
 
     return RETURN_OK;
 #else

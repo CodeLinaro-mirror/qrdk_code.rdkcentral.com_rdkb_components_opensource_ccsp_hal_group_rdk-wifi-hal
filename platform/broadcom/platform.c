@@ -964,7 +964,7 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
 
             prepare_param_name(param_name, interface_name, "_akm");
             memset(temp_buff, 0 ,sizeof(temp_buff));
-            if (get_security_mode_str_from_int(map->vap_array[index].u.bss_info.security.mode, temp_buff) == RETURN_OK) {
+            if (get_security_mode_str_from_int(map->vap_array[index].u.bss_info.security.mode, map->vap_array[index].vap_index, temp_buff) == RETURN_OK) {
                 set_string_nvram_param(param_name, temp_buff);
             }
 
@@ -1087,7 +1087,7 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
 
             prepare_param_name(param_name, interface_name, "_akm");
             memset(temp_buff, 0 ,sizeof(temp_buff));
-            if (get_security_mode_str_from_int(map->vap_array[index].u.sta_info.security.mode, temp_buff) == RETURN_OK) {
+            if (get_security_mode_str_from_int(map->vap_array[index].u.sta_info.security.mode, map->vap_array[index].vap_index, temp_buff) == RETURN_OK) {
                 set_string_nvram_param(param_name, temp_buff);
             }
 
@@ -2955,23 +2955,27 @@ int update_hostap_mlo(wifi_interface_info_t *interface) {
     /* TODO: add correct way to configure MLD. These changes are done only for
     * testing wifi-7 single-link connection */
     struct hostapd_bss_config *const conf = &interface->u.ap.conf;
-    struct hostapd_data *hapd;
-    wifi_vap_info_t *vap;
+    struct hostapd_data *hapd = &interface->u.ap.hapd;
 
-    if (!conf->mld_ap) {
-        hapd = &interface->u.ap.hapd;
-        vap = &interface->vap_info;
+    conf->mld_ap = !conf->disable_11be;
 
-        conf->mld_ap = 1;
+    if (conf->mld_ap) {
+        const wifi_vap_info_t * const vap = &interface->vap_info;
+
         conf->mld_id = get_mld_id_for_ap(vap->vap_index);
-        mac_addr_str_t sta_mac_str;
         os_memcpy(hapd->mld_addr, hapd->own_addr, ETH_ALEN);
         os_memcpy(conf->mld_addr, hapd->own_addr, ETH_ALEN);
-        wifi_hal_dbg_print(
-            "%s:%d: mlo vap: %s - mld_ap:1 mld_id:%d mld_addr:%s \r\n", __func__,
-            __LINE__, interface->name, conf->mld_id,
-            to_mac_str(conf->mld_addr, sta_mac_str));
+    } else {
+        conf->mld_id = 0;
+        os_memset(hapd->mld_addr, 0, ETH_ALEN);
+        os_memset(conf->mld_addr, 0, ETH_ALEN);
     }
+
+    wifi_hal_info_print(
+        "%s:%d: mlo vap: %s - mld_ap:%d mld_id:%d mld_addr:" MACSTR "\n",
+        __func__, __LINE__, interface->name, conf->mld_ap, conf->mld_id,
+        MAC2STR(hapd->mld_addr));
+
     return RETURN_OK;
 }
 
