@@ -620,6 +620,11 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
     case NL80211_CHAN_WIDTH_160:
         l_channel_width = WIFI_CHANNELBANDWIDTH_160MHZ;
         break;
+#ifdef CONFIG_IEEE80211BE
+    case NL80211_CHAN_WIDTH_320:
+        l_channel_width = WIFI_CHANNELBANDWIDTH_320MHZ;
+        break;
+#endif /* CONFIG_IEEE80211BE */
     case NL80211_CHAN_WIDTH_80P80:
         l_channel_width = WIFI_CHANNELBANDWIDTH_80_80MHZ;
         break;
