@@ -12221,6 +12221,9 @@ int nl80211_start_dfs_cac(wifi_radio_info_t *radio)
 
     if(res == 0) {
         wifi_hal_info_print("nl80211-%s:%d hostapd_handle_dfs success \n", __func__, __LINE__);
+        dfs_chan_change_event(interface->vap_info.radio_index, radio->oper_param.channel, radio->oper_param.channelWidth, radio->oper_param.op_class);
+        nl80211_dfs_cac_started(interface, freq, radio->iconf.ieee80211n, sec_chan_offset, radio->oper_param.channelWidth,
+                                hostapd_get_oper_chwidth(interface->u.ap.hapd.iconf), freq1, 0);
         return RETURN_OK;
     } else {
         wifi_hal_error_print("nl80211-%s:%d hostapd_handle_dfs Failed \n", __func__, __LINE__);
@@ -12283,6 +12286,29 @@ int nl80211_dfs_cac_started(wifi_interface_info_t *interface, int freq, int ht_e
                 interface->name, freq, cf1, cf2, sec_chan_offset, bandwidth, bw, ht_enabled);
 
 #ifdef CMXB7_PORT
+    wifi_device_callbacks_t *callbacks;
+    wifi_channel_change_event_t radio_channel_param;
+    wifi_radio_info_t *radio =  NULL;
+
+    callbacks = get_hal_device_callbacks();
+    memset(&radio_channel_param, 0, sizeof(radio_channel_param));
+    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d failed to get radio for index: %d\n", __func__, __LINE__,
+            interface->vap_info.radio_index);
+        return 0;
+    }
+
+    if ((callbacks != NULL) && (callbacks->channel_change_event_callback)) {
+       radio_channel_param.radioIndex = interface->vap_info.radio_index;
+       radio_channel_param.event = WIFI_EVENT_DFS_RADAR_DETECTED;
+       radio_channel_param.sub_event = WIFI_EVENT_RADAR_CAC_STARTED;
+       radio_channel_param.channel = radio->oper_param.channel;
+       radio_channel_param.channelWidth = radio->oper_param.channelWidth;
+       radio_channel_param.op_class = radio->oper_param.op_class;
+       callbacks->channel_change_event_callback(radio_channel_param);
+    }
+
     hostapd_dfs_start_cac(&interface->u.ap.iface, freq, ht_enabled, sec_chan_offset, bw, cf1, cf2);
 #endif
     return 0;
