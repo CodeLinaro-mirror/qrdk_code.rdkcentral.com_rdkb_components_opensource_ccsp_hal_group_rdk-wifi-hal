@@ -167,6 +167,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             memset((unsigned char*)&input_output_channelStats_array[0], 0, array_size * sizeof(wifi_channelStats_t));
 
             if (desc->scratch_buf_size != array_size*sizeof(wifi_channelStats_t)) {
+                free(input_output_channelStats_array);
                 wifi_hal_error_print("%s:%d FAIL %s incorrect data size received.\n", __func__, __LINE__, desc->name);
                 goto error_happened;
             }
@@ -203,6 +204,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             desc->scratch_buf = malloc(array_size * sizeof(wifi_channelStats_t));
             if (!desc->scratch_buf) {
                 wifi_hal_error_print("%s:%d FAIL %s allocate desc scratch buf memory for %d wifi_channelStats_t output array\n", __func__, __LINE__, desc->name, array_size);
+                free(input_output_channelStats_array);
                 cleanup_desc_scratch_buf(desc);
                 goto error_happened;
             }
@@ -299,6 +301,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             if (!desc->scratch_buf) {
                 wifi_hal_error_print("%s:%d FAIL %s allocate memory for %d wifi_neighbor_ap2_t structs\n", __func__, __LINE__, desc->name, output_array_size);
                 cleanup_desc_scratch_buf(desc);
+                free(neighbor_ap_array);
                 goto error_happened;
             }
             memset(desc->scratch_buf, 0, output_array_size*sizeof(wifi_neighbor_ap2_t));
@@ -403,6 +406,7 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             if (!desc->scratch_buf) {
                 wifi_hal_error_print("%s:%d FAIL %s allocate memory for %d wifi_associated_dev_rate_info_rx_stats_t structs\n", __func__, __LINE__, desc->name, output_array_size);
                 cleanup_desc_scratch_buf(desc);
+                free(assoc_dev_rx_stats_array);
                 goto error_happened;
             }
             memset(desc->scratch_buf, 0, output_array_size*sizeof(wifi_associated_dev_rate_info_rx_stats_t));
@@ -597,7 +601,8 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
 
             desc->scratch_buf = malloc(output_array_size*sizeof(wifi_associated_dev3_t));   // will be free()'ed after send to client
             if (!desc->scratch_buf) {
-                wifi_hal_error_print("%s:%d FAIL %s allocate memory for %d wifi_associated_dev3_t structs\n", __func__, __LINE__, desc->name, output_array_size);
+                wifi_hal_error_print("%s:%d FAIL %s allocate memory for %d wifi_associated_dev3_t structs\n", __func__, __LINE__, desc->name, output_array_size); 
+                free(associated_dev_array);
                 cleanup_desc_scratch_buf(desc);
                 goto error_happened;
             }
@@ -772,12 +777,16 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
             ;
             wifi_steering_apConfig_t *cfg_2 = (wifi_steering_apConfig_t*) malloc(sizeof(wifi_steering_apConfig_t));
             wifi_steering_apConfig_t *cfg_5 = (wifi_steering_apConfig_t*) malloc(sizeof(wifi_steering_apConfig_t));
-
             if (!cfg_2 || !cfg_5) {
-                wifi_hal_dbg_print("%s:%d FAIL %s allocate memory for wifi_steering_apConfig_t structs.\n", __func__, __LINE__, desc->name);
+                wifi_hal_dbg_print("%s:%d FAIL %s allocate memory for wifi_steering_apConfig_t structs:cfg_2 or cfg_5 .\n", __func__, __LINE__, desc->name);
+                if (cfg_2) {
+                    free(cfg_2);
+                }
+                if (cfg_5) {
+                    free(cfg_5);
+                }
                 goto error_happened;
             }
-
             if (!memcpy((unsigned char*) cfg_2,
                         (unsigned char*) &desc->in.set_steering_group.cfg_2,
                         sizeof(wifi_steering_apConfig_t))) {
@@ -876,8 +885,9 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
 
             if (!btm_request) {
                 wifi_hal_error_print("%s:%d FAIL %s allocate memory for wifi_BTMRequest_t.\n", __func__, __LINE__, desc->name);
+                goto error_happened;
             }
-
+    
             if (!memcpy((unsigned char*) btm_request,
                         (unsigned char*) &desc->in.set_btm_request.request,
                         sizeof(wifi_BTMRequest_t))) {
