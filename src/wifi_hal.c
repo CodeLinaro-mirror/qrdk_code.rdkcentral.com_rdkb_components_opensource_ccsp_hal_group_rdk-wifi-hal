@@ -579,13 +579,21 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
     }
 #endif
 
-    if ( radio->configured && radio->oper_param.enable && (radio->oper_param.channel != operationParam->channel || radio->oper_param.channelWidth != operationParam->channelWidth) ) {
+    if ( radio->configured && radio->oper_param.enable && (radio->oper_param.channel != operationParam->channel || radio->oper_param.channelWidth != operationParam->channelWidth || radio->oper_param.DfsEnabled != operationParam->DfsEnabled ) ) {
         radio->oper_param.channel = operationParam->channel;
         radio->oper_param.op_class = operationParam->op_class;
         radio->oper_param.channelWidth = operationParam->channelWidth;
         radio->oper_param.autoChannelEnabled = operationParam->autoChannelEnabled;
         radio->oper_param.DfsEnabledBootup = operationParam->DfsEnabledBootup;
-        radio->oper_param.DfsEnabled = operationParam->DfsEnabled;
+
+        if (radio->oper_param.DfsEnabled != operationParam->DfsEnabled) {
+            platform_set_dfs_t platform_set_dfs_fn = get_platform_dfs_set_fn();
+
+            if (platform_set_dfs_fn != NULL && platform_set_dfs_fn(index, operationParam) != RETURN_ERR) {
+                radio->oper_param.DfsEnabled = operationParam->DfsEnabled;
+            }
+        }
+
 #ifdef CMXB7_PORT
         if( ((radio->oper_param.band == WIFI_FREQUENCY_5_BAND) || (radio->oper_param.band == WIFI_FREQUENCY_5L_BAND) || (radio->oper_param.band == WIFI_FREQUENCY_5H_BAND))) {
             if( !primary_interface->u.ap.iface.cac_started && ((operationParam->channel >= dfs_start_chan && operationParam->channel <= dfs_end_chan) || (operationParam->channelWidth == WIFI_CHANNELBANDWIDTH_160MHZ)) ) {

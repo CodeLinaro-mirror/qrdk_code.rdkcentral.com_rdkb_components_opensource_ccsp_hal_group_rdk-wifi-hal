@@ -1603,3 +1603,8 @@ int platform_set_neighbor_report(uint index, uint add, mac_address_t mac)
     return 0;
 }
 #endif // HAL_IPC
+
+int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+{
+    return 0;
+}

@@ -2295,3 +2295,18 @@ INT wifi_getRadioChannelStats(INT radioIndex, wifi_channelStats_t *input_output_
 }
 
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT
+
+int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+{
+    wifi_hal_info_print("%s:%d DfsEnabled:%u \n", __func__, __LINE__, operationParam->DfsEnabled);
+    if (wifi_setRadioDfsEnable(index, operationParam->DfsEnabled) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d RadioDfsEnable Failed\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    if (wifi_applyRadioSettings(index) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d applyRadioSettings Failed\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    return RETURN_OK;
+}

@@ -257,6 +257,11 @@ int platform_get_radio_phytemperature(wifi_radio_index_t index,
     return 0;
 }
 
+int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+{
+    return 0;
+}
+
 int wifi_setQamPlus(void *priv)
 {
     return 0;
