@@ -79,30 +79,6 @@ void wifi_authenticator_run()
     eloop_run();
 }
 
-static enum nl80211_iftype wpa_driver_nl80211_if_type(
-    enum wpa_driver_if_type type)
-{
-    switch (type) {
-    case WPA_IF_STATION:
-        return NL80211_IFTYPE_STATION;
-    case WPA_IF_P2P_CLIENT:
-    case WPA_IF_P2P_GROUP:
-        return NL80211_IFTYPE_P2P_CLIENT;
-    case WPA_IF_AP_VLAN:
-        return NL80211_IFTYPE_AP_VLAN;
-    case WPA_IF_AP_BSS:
-        return NL80211_IFTYPE_AP;
-    case WPA_IF_P2P_GO:
-        return NL80211_IFTYPE_P2P_GO;
-    case WPA_IF_P2P_DEVICE:
-        return NL80211_IFTYPE_P2P_DEVICE;
-    case WPA_IF_MESH:
-        return NL80211_IFTYPE_MESH_POINT;
-    default:
-        return -1;
-    }
-}
-
 void init_radius_config(wifi_interface_info_t *interface)
 {
     if (!interface->vap_initialized) {
@@ -1505,15 +1481,25 @@ int update_hostap_iface(wifi_interface_info_t *interface)
 
 #if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     iface->drv_flags = radio->driver_data.capa.flags;
+#if HOSTAPD_VERSION >= 210
+    iface->drv_flags2 = radio->driver_data.capa.flags2;
+#endif /* HOSTAPD_VERSION >= 210 */
 
     iface->conf->ht_capab = iface->current_mode->ht_capab;
     iface->conf->vht_capab = iface->current_mode->vht_capab;
 
-    /* By default, use the per-radio values */
-    iface->extended_capa = radio->driver_data.extended_capa;
-    iface->extended_capa_mask = radio->driver_data.extended_capa_mask;
-    iface->extended_capa_len = radio->driver_data.extended_capa_len;
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+    /*
+     * Override extended capa with per-interface type (AP), if
+     * available from the driver.
+     */
+    hostapd_get_ext_capa(iface);
+
+#if HOSTAPD_VERSION >= 211
+#ifdef CONFIG_IEEE80211BE
+    hostapd_get_mld_capa(iface);
+#endif /* CONFIG_IEEE80211BE */
+#endif /* HOSTAPD_VERSION >= 211 */
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT
 
     iface->drv_flags |= WPA_DRIVER_FLAGS_EAPOL_TX_STATUS;
     iface->drv_flags |= WPA_DRIVER_FLAGS_AP_MLME;

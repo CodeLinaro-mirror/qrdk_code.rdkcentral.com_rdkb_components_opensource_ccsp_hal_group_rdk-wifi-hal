@@ -1109,4 +1109,27 @@ int wifi_ieee80211Variant_to_str(char *dest, size_t dest_size, wifi_ieee80211Var
 int wifi_channelBandwidth_to_str(char *dest, size_t dest_size, wifi_channelBandwidth_t bandwidth);
 int wifi_bitrate_to_str(char *dest, size_t dest_size, wifi_bitrate_t bitrate);
 
+static inline enum nl80211_iftype wpa_driver_nl80211_if_type(enum wpa_driver_if_type type)
+{
+    switch (type) {
+    case WPA_IF_STATION:
+        return NL80211_IFTYPE_STATION;
+    case WPA_IF_P2P_CLIENT:
+    case WPA_IF_P2P_GROUP:
+        return NL80211_IFTYPE_P2P_CLIENT;
+    case WPA_IF_AP_VLAN:
+        return NL80211_IFTYPE_AP_VLAN;
+    case WPA_IF_AP_BSS:
+        return NL80211_IFTYPE_AP;
+    case WPA_IF_P2P_GO:
+        return NL80211_IFTYPE_P2P_GO;
+    case WPA_IF_P2P_DEVICE:
+        return NL80211_IFTYPE_P2P_DEVICE;
+    case WPA_IF_MESH:
+        return NL80211_IFTYPE_MESH_POINT;
+    default:
+        return -1;
+    }
+}
+
 #endif // WIFI_HAL_PRIV_H

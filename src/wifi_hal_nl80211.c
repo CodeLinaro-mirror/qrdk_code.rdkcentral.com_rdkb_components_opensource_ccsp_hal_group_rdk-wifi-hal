@@ -4128,6 +4128,17 @@ static void wiphy_info_extended_capab(wifi_driver_data_t *drv,
             goto err;
         }
 
+#if HOSTAPD_VERSION >= 211
+#ifdef CONFIG_IEEE80211BE
+        if (tb1[NL80211_ATTR_EML_CAPABILITY] &&
+            tb1[NL80211_ATTR_MLD_CAPA_AND_OPS]) {
+            capa->eml_capa = nla_get_u16(tb1[NL80211_ATTR_EML_CAPABILITY]);
+            capa->mld_capa_and_ops =
+                nla_get_u16(tb1[NL80211_ATTR_MLD_CAPA_AND_OPS]);
+        }
+#endif /* CONFIG_IEEE80211BE */
+#endif /* HOSTAPD_VERSION >= 211 */
+
         drv->num_iface_ext_capa++;
         if (drv->num_iface_ext_capa == NL80211_IFTYPE_MAX) {
             break;
@@ -4649,7 +4660,15 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     if (tb[NL80211_ATTR_WIPHY_SELF_MANAGED_REG]) {
         capa->flags |= WPA_DRIVER_FLAGS_SELF_MANAGED_REGULATORY;
     }
-#endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+
+#if HOSTAPD_VERSION >= 211
+#ifdef CONFIG_IEEE80211BE
+    if (tb[NL80211_ATTR_MLO_SUPPORT]) {
+        capa->flags2 |= WPA_DRIVER_FLAGS2_MLO;
+    }
+#endif /* CONFIG_IEEE80211BE */
+#endif /* HOSTAPD_VERSION >= 211 */
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT
     if (tb[NL80211_ATTR_WDEV]) {
         radio->dev_id = nla_get_u64(tb[NL80211_ATTR_WDEV]);
     }
@@ -5682,6 +5701,13 @@ static int set_beacon_data(struct nl_msg *msg, struct beacon_data *settings)
 
 static int nl80211_put_freq_params(struct nl_msg *msg, const struct hostapd_freq_params *freq)
 {
+#ifdef CONFIG_IEEE80211BE
+    enum hostapd_hw_mode hw_mode;
+    int is_24ghz;
+    u8 channel;
+#endif /* CONFIG_IEEE80211BE */
+    int set_freq_cw;
+
     wifi_hal_dbg_print("%s:%d: freq=%d\n", __func__, __LINE__, freq->freq);
     if (nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ, freq->freq))
         return -1;
@@ -5689,8 +5715,18 @@ static int nl80211_put_freq_params(struct nl_msg *msg, const struct hostapd_freq
     wifi_hal_dbg_print("  * he_enabled=%d\n", freq->he_enabled);
     wifi_hal_dbg_print("  * vht_enabled=%d\n", freq->vht_enabled);
     wifi_hal_dbg_print("  * ht_enabled=%d\n", freq->ht_enabled);
+#ifdef CONFIG_IEEE80211BE
+    wifi_hal_dbg_print("  * eht_enabled=%d\n", freq->eht_enabled);
+    hw_mode = ieee80211_freq_to_chan(freq->freq, &channel);
+    is_24ghz = (hw_mode == HOSTAPD_MODE_IEEE80211G ||
+               hw_mode == HOSTAPD_MODE_IEEE80211B);
+    set_freq_cw = (freq->vht_enabled ||
+                   ((freq->he_enabled || freq->eht_enabled) && !is_24ghz));
+#else
+    set_freq_cw = (freq->vht_enabled || freq->he_enabled);
+#endif /* CONFIG_IEEE80211BE */
 
-    if (freq->vht_enabled || freq->he_enabled) {
+    if (set_freq_cw) {
         enum nl80211_chan_width cw;
 
         wifi_hal_dbg_print("  * bandwidth=%d\n", freq->bandwidth);
@@ -5888,6 +5924,9 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
     csa_settings.freq_params.ht_enabled = radio->iconf.ieee80211n;
     csa_settings.freq_params.vht_enabled = radio->iconf.ieee80211ac;
     csa_settings.freq_params.he_enabled = radio->iconf.ieee80211ax;
+#ifdef CONFIG_IEEE80211BE
+    csa_settings.freq_params.eht_enabled = radio->iconf.ieee80211be;
+#endif /* CONFIG_IEEE80211BE */
     csa_settings.freq_params.sec_channel_offset = sec_chan_offset;
     csa_settings.freq_params.center_freq1 = freq1;
     csa_settings.freq_params.center_freq2 = 0;
@@ -6693,6 +6732,11 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
     case NL80211_CHAN_WIDTH_160:
         channel_width = WIFI_CHANNELBANDWIDTH_160MHZ;
         break;
+#ifdef CONFIG_IEEE80211BE
+    case NL80211_CHAN_WIDTH_320:
+        channel_width = WIFI_CHANNELBANDWIDTH_320MHZ;
+        break;
+#endif /* CONFIG_IEEE80211BE */
     case NL80211_CHAN_WIDTH_80P80:
         channel_width = WIFI_CHANNELBANDWIDTH_80_80MHZ;
         break;
@@ -7341,6 +7385,33 @@ static void parse_he_oper(const uint8_t type, uint8_t len, const uint8_t *data,
     bss->oper_standards = WIFI_80211_VARIANT_AX;
 }
 
+#ifdef CONFIG_IEEE80211BE
+static void parse_eht_capa(const uint8_t type, uint8_t len, const uint8_t *data,
+            const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
+{
+    uint8_t eht_phy_bits_0_7;
+
+    (void)type;
+    (void)ie_buffer;
+
+    if (len <= 3) {
+        wifi_hal_error_print("%s:%d: [SCAN] length of eht capabilities elem is %hhu <= 3\n", __func__, __LINE__, len);
+        return;
+    }
+
+    /* [0] = elem_id ; [1-2] = MAC capab ; [3-11] = PHY capab */
+    eht_phy_bits_0_7 = data[3];
+
+    /* B1 indicates support for a 320 MHz channel width in 6GHz */
+    if ((bss->oper_freq_band & WIFI_FREQUENCY_6_BAND) && (eht_phy_bits_0_7 & BIT(1))) {
+        bss->supp_chan_bw |= WIFI_CHANNELBANDWIDTH_320MHZ;
+    }
+
+    bss->supp_standards |= WIFI_80211_VARIANT_BE;
+    bss->oper_standards = WIFI_80211_VARIANT_BE;
+}
+#endif /* CONFIG_IEEE80211BE */
+
 static void parse_bss_load(const uint8_t type, uint8_t len, const uint8_t *data,
             const struct parse_ies_data *ie_buffer, wifi_bss_info_t *bss)
 {
@@ -7359,6 +7430,8 @@ static void parse_extension_tag(const uint8_t type, uint8_t len, const uint8_t *
         return;
     }
 
+    wifi_hal_dbg_print("%s:%d: [SCAN] Extension TagNumber=%d\n", __func__, __LINE__, data[0]);
+
     switch (data[0]) {
         case WLAN_EID_EXT_HE_CAPABILITIES:
             parse_he_capa(type, len, data, ie_buffer, bss);
@@ -7366,6 +7439,11 @@ static void parse_extension_tag(const uint8_t type, uint8_t len, const uint8_t *
         case WLAN_EID_EXT_HE_OPERATION:
             parse_he_oper(type, len, data, ie_buffer, bss);
             break;
+#ifdef CONFIG_IEEE80211BE
+        case WLAN_EID_EXT_EHT_CAPABILITIES:
+            parse_eht_capa(type, len, data, ie_buffer, bss);
+            break;
+#endif /* CONFIG_IEEE80211BE */
         default:
             break;
     }
@@ -7850,13 +7928,88 @@ int wifi_drv_update_connection_params(
     return 0;
 }
 
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
 int wifi_drv_get_ext_capab(void *priv, enum wpa_driver_if_type type,
                  const u8 **ext_capa, const u8 **ext_capa_mask,
                  unsigned int *ext_capa_len)
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    wifi_interface_info_t *interface;
+    wifi_vap_info_t *vap;
+    wifi_radio_info_t *radio;
+    wifi_driver_data_t *drv;
+    enum nl80211_iftype nlmode;
+    unsigned int i;
+
+    if (!ext_capa || !ext_capa_mask || !ext_capa_len) {
+        return -1;
+    }
+
+    interface = (wifi_interface_info_t *)priv;
+    vap = &interface->vap_info;
+    radio = get_radio_by_rdk_index(vap->radio_index);
+    drv = &radio->driver_data;
+
+    nlmode = wpa_driver_nl80211_if_type(type);
+
+    /* By default, use the per-radio values */
+    *ext_capa = drv->extended_capa;
+    *ext_capa_mask = drv->extended_capa_mask;
+    *ext_capa_len = drv->extended_capa_len;
+
+    /* Replace the default value if a per-interface type value exists */
+    for (i = 0; i < drv->num_iface_ext_capa; i++) {
+        if (nlmode == drv->iface_ext_capa[i].iftype) {
+            *ext_capa = drv->iface_ext_capa[i].ext_capa;
+            *ext_capa_mask = drv->iface_ext_capa[i].ext_capa_mask;
+            *ext_capa_len = drv->iface_ext_capa[i].ext_capa_len;
+            break;
+        }
+    }
     return 0;
 }
+
+#if HOSTAPD_VERSION >= 211
+#ifdef CONFIG_IEEE80211BE
+static int wifi_drv_get_mld_capab(void *priv, enum wpa_driver_if_type type,
+                                 u16 *eml_capa, u16 *mld_capa_and_ops)
+{
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+    wifi_interface_info_t *interface;
+    wifi_vap_info_t *vap;
+    wifi_radio_info_t *radio;
+    wifi_driver_data_t *drv;
+    enum nl80211_iftype nlmode;
+    unsigned int i;
+
+    if (!eml_capa || !mld_capa_and_ops) {
+        return -1;
+    }
+
+    interface = (wifi_interface_info_t *)priv;
+    vap = &interface->vap_info;
+    radio = get_radio_by_rdk_index(vap->radio_index);
+    drv = &radio->driver_data;
+
+    nlmode = wpa_driver_nl80211_if_type(type);
+
+    /* By default, set to zero */
+    *eml_capa = 0;
+    *mld_capa_and_ops = 0;
+
+    /* Replace the default value if a per-interface type value exists */
+    for (i = 0; i < drv->num_iface_ext_capa; i++) {
+        if (nlmode == drv->iface_ext_capa[i].iftype) {
+            *eml_capa = drv->iface_ext_capa[i].eml_capa;
+            *mld_capa_and_ops = drv->iface_ext_capa[i].mld_capa_and_ops;
+            break;
+        }
+    }
+    return 0;
+}
+#endif /* CONFIG_IEEE80211BE */
+#endif /* HOSTAPD_VERSION >= 211 */
+#endif /* CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT */
 
 int wifi_drv_configure_data_frame_filters(void *priv, u32 filter_flags)
 {
@@ -9259,6 +9412,16 @@ int wifi_drv_sta_add(void *priv, struct hostapd_sta_add_params *params)
             }
         }
 #endif
+#ifdef CONFIG_IEEE80211BE
+        if (params->eht_capab) {
+            wpa_hexdump(MSG_DEBUG, "  * eht_capab", params->eht_capab,
+                        params->eht_capab_len);
+            if (nla_put(msg, NL80211_ATTR_EHT_CAPABILITY, params->eht_capab_len,
+                        params->eht_capab)) {
+                goto fail;
+            }
+        }
+#endif /* CONFIG_IEEE80211BE */
         if (params->ext_capab) {
             wpa_hexdump(MSG_DEBUG, "  * ext_capab",
                         params->ext_capab, params->ext_capab_len);
@@ -10067,6 +10230,20 @@ static void nl80211_set_vht_mode(struct hostapd_hw_modes *mode, int start,
 {
     int c;
 
+#if HOSTAPD_VERSION >= 211
+    for (c = 0; c < mode->num_channels; c++) {
+        struct hostapd_channel_data *chan = &mode->channels[c];
+
+        if (chan->freq - 10 < start || chan->freq + 10 > end)
+            continue;
+
+        if (max_bw >= 80)
+            chan->flag |= HOSTAPD_CHAN_VHT_80MHZ_SUBCHANNEL;
+
+        if (max_bw >= 160)
+            chan->flag |= HOSTAPD_CHAN_VHT_160MHZ_SUBCHANNEL;
+    }
+#else
     for (c = 0; c < mode->num_channels; c++) {
         struct hostapd_channel_data *chan = &mode->channels[c];
         if (chan->freq - 10 >= start && chan->freq + 70 <= end) {
@@ -10119,6 +10296,7 @@ static void nl80211_set_vht_mode(struct hostapd_hw_modes *mode, int start,
             }
         }
     }
+#endif /* HOSTAPD_VERSION >= 211 */
 }
 
 static void nl80211_reg_rule_vht(struct nlattr *tb[],
@@ -12941,7 +13119,14 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .set_bssid_blacklist = wifi_drv_set_bssid_blacklist,
 #endif /* CONFIG_DRIVER_NL80211_QCA */
     .configure_data_frame_filters = wifi_drv_configure_data_frame_filters,
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
     .get_ext_capab = wifi_drv_get_ext_capab,
+#if HOSTAPD_VERSION >= 211
+#ifdef CONFIG_IEEE80211BE
+    .get_mld_capab = wifi_drv_get_mld_capab,
+#endif /* CONFIG_IEEE80211BE */
+#endif /* HOSTAPD_VERSION >= 211 */
+#endif /* CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT */
     .update_connect_params = wifi_drv_update_connection_params,
     .send_external_auth_status = wifi_drv_send_external_auth_status,
     .set_4addr_mode = wifi_drv_set_4addr_mode,
@@ -12964,3 +13149,4 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .get_rnr_colocation_ie = wifi_drv_get_rnr_colocation_ie,
 #endif
 };
+
