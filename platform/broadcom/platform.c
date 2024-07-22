@@ -18,7 +18,7 @@
 #include <rdk_nl80211_hal.h>
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT 
 
-#if defined(XB10_PORT)
+#if defined(XB10_PORT) || defined(SCXER10_PORT)
 #undef ENABLE
 #undef BW_20MHZ
 #undef BW_40MHZ
@@ -28,8 +28,30 @@
 #define wpa_ptk _wpa_ptk
 #define wpa_gtk _wpa_gtk
 #define mld_link_info _mld_link_info
+#if defined(SCXER10_PORT)
+#include <wifi-include/wlioctl.h>
+#else
 #include <wifi/wlioctl.h>
+#endif
 #endif // XB10_PORT
+
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+/*
+If include secure_wrapper.h, will need to convert other system calls with v_secure_system calls
+#include <secure_wrapper.h>
+*/
+int v_secure_system(const char *command, ...);
+FILE *v_secure_popen(const char *direction, const char *command, ...);
+int v_secure_pclose(FILE *);
+static bool platform_radio_state(wifi_radio_index_t index);
+static bool platform_is_eht_enabled(wifi_radio_index_t index);
+static void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam, bool b_check_radio);
+static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec);
+static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec);
+static void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
+static bool platform_is_bss_up(char* ifname);
+static void platform_bss_enable(char* ifname, bool enable);
+#endif
 
 #define BUFFER_LENGTH_WIFIDB 256
 #define BUFLEN_128  128
@@ -49,6 +71,7 @@ static wl_runtime_params_t g_wl_runtime_params[] = {
 };
 
 static void set_wl_runtime_configs (const wifi_vap_info_map_t *vap_map);
+static int get_chanspec_string(wifi_radio_operationParam_t *operationParam, char *chspec, wifi_radio_index_t index);
 int sta_disassociated(int ap_index, char *mac, int reason);
 int sta_deauthenticated(int ap_index, char *mac, int reason);
 int sta_associated(int ap_index, wifi_associated_dev_t *associated_dev);
@@ -2339,7 +2362,7 @@ int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *oper
     return RETURN_OK;
 }
 
-#if defined(XB10_PORT)
+#if defined(XB10_PORT) || defined(SCXER10_PORT)
 
 static int get_rates(char *ifname, int *rates, size_t rates_size, unsigned int *num_rates)
 {
@@ -2541,3 +2564,202 @@ int platform_get_radio_caps(wifi_radio_index_t index)
     return RETURN_OK;
 }
 #endif // XB10_PORT
+
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+static bool platform_radio_state(wifi_radio_index_t index)
+{
+    FILE *fp;
+    char radio_state[4] = {'\0'};
+
+    fp = (FILE *)v_secure_popen("r", "wl -i wl%d isup", index);
+    if (fp) {
+        fgets(radio_state, sizeof(radio_state), fp);
+        v_secure_pclose(fp);
+    }
+    return (radio_state[0] == '1') ? true : false;
+}
+
+static bool platform_is_eht_enabled(wifi_radio_index_t index)
+{
+    FILE *fp;
+    char eht[16]={'\0'};
+
+    fp = (FILE *)v_secure_popen("r", "wl -i wl%d eht", index);
+    if (fp) {
+        fgets(eht, sizeof(eht), fp);
+        v_secure_pclose(fp);
+    }
+    return (eht[0] == '1') ? true : false;
+}
+
+static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec)
+{
+    char cur_chanspec[32] = {'\0'};
+    FILE *fp = NULL;
+
+    fp = (FILE *)v_secure_popen("r", "wl -i wl%d chanspec", index);
+    if (fp) {
+        fgets(cur_chanspec, sizeof(cur_chanspec), fp);
+        cur_chanspec[strlen(cur_chanspec)-1] = '\0';
+        v_secure_pclose(fp);
+    }
+
+    wifi_hal_dbg_print("%s - current wl%d chanspec=%s,  new chanspec=%s\n", __func__, index, cur_chanspec, new_chanspec);
+    return (!strncmp(cur_chanspec, new_chanspec, strlen(new_chanspec))) ? true : false;
+}
+
+static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec)
+{
+    char *band = "";
+
+    if ((settings->freq_params.freq >= MIN_FREQ_MHZ_6G) && (settings->freq_params.freq <= MAX_FREQ_MHZ_6G)) {
+        band = "6g";
+    }
+
+    if (settings->freq_params.bandwidth == 20) {
+        sprintf(chspec, "%s%d", band, settings->freq_params.channel);
+    } else if ((settings->freq_params.bandwidth == 40) && (settings->freq_params.freq < MIN_FREQ_MHZ_6G)) {
+        sprintf(chspec, "%d%c", settings->freq_params.channel, (settings->freq_params.sec_channel_offset == 1) ? 'l' : 'u');
+    } else {
+        sprintf(chspec, "%s%d/%d", band, settings->freq_params.channel, settings->freq_params.bandwidth);
+    }
+}
+
+void platform_switch_channel(wifi_interface_info_t *interface, struct csa_settings *settings)
+{
+    char chanspec[32] = {'\0'};
+
+    wifi_hal_dbg_print("%s - csa: name=%s block=%d cs_count=%d channel=%d bandwidth=%d\n", \
+                        __func__, interface->name, settings->block_tx, settings->cs_count, settings->freq_params.channel, settings->freq_params.bandwidth);
+    platform_csa_to_chanspec(settings, chanspec);
+    wifi_hal_dbg_print("%s - csa settings: wl -i %s csa %d %d %s\n", __func__, interface->name, settings->block_tx, settings->cs_count, chanspec);
+    v_secure_system("wl -i %s csa %d %d %s", interface->name, settings->block_tx, settings->cs_count, chanspec);
+    if (platform_is_same_chanspec(interface->vap_info.radio_index, chanspec) == true) {
+        wifi_hal_dbg_print("%s - interface %s chanspec %s update successful\n", __func__, interface->name, chanspec);
+    } else {
+        wifi_hal_dbg_print("%s - interface %s chanspec %s update failed\n", __func__, interface->name, chanspec);
+    }
+}
+
+void platform_set_eht(wifi_radio_index_t index, bool enable)
+{
+    bool eht_enabled;
+    bool radio_up;
+
+    eht_enabled = platform_is_eht_enabled(index);
+    if (eht_enabled == enable) {
+        return;
+    }
+
+    radio_up = platform_radio_state(index);
+    if (radio_up) {
+        v_secure_system("wl -i wl%d down", index);
+    }
+    v_secure_system("wl -i wl%d eht %d", index, (enable) ? 1 : 0);
+    wifi_hal_dbg_print("%s: wl%d eht changed to %d\n", __func__, index, (enable == true) ? 1 : 0);
+    if (radio_up) {
+        v_secure_system("wl -i wl%d up", index);
+    }
+}
+
+static void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+{
+    char chanspec[32] = {'\0'};
+
+    get_chanspec_string(operationParam, chanspec, index);
+    if (platform_is_same_chanspec(index, chanspec) == false) {
+        bool bss_up;
+        wifi_radio_info_t *radio;
+        wifi_interface_info_t *interface;
+
+        radio = get_radio_by_rdk_index(index);
+        interface = get_private_vap_interface(radio);
+        bss_up = platform_is_bss_up(interface->name);
+        if (bss_up == false) {
+            wifi_hal_dbg_print("%s - bring %s bss up\n", __func__, interface->name);
+            platform_bss_enable(interface->name, true);
+        }
+        wifi_hal_dbg_print("%s - name=wl%d block=0 cs_count=5 chanspec=%s\n", __func__, index, chanspec);
+        v_secure_system("wl -i wl%d csa 0 5 %s", index, chanspec);
+    }
+}
+
+static void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam, bool b_check_radio)
+{
+    char new_chanspec[32] = {'\0'};
+
+    /* construct target chanspec */
+    get_chanspec_string(operationParam, new_chanspec, index);
+
+    /* compare current cchanspec to target chanspec */
+    if (platform_is_same_chanspec(index, new_chanspec) == false) {
+        bool b_radio_up = true;
+
+        if (b_check_radio) {
+            b_radio_up = platform_radio_state(index);
+            if (b_radio_up) {
+                v_secure_system("wl -i wl%d down", index);
+            }
+        }
+
+        wifi_hal_dbg_print("%s: wl%d chanspec %s\n", __func__, index, new_chanspec);
+        v_secure_system("wl -i wl%d chanspec %s", index, new_chanspec);
+        if (b_check_radio && b_radio_up) {
+            v_secure_system("wl -i wl%d up", index);
+        }
+    }
+}
+
+void platform_config_eht_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+{
+    bool enable;
+    bool eht_enabled = false;
+
+    enable = (operationParam->variant & WIFI_80211_VARIANT_BE) ? true : false;
+    eht_enabled = platform_is_eht_enabled(index);
+
+    /* no op if no change in eht state */
+    if (enable == eht_enabled) {
+        wifi_hal_dbg_print("%s - No change EHT=%d\n", __func__, (eht_enabled) ? 1 : 0);
+        platform_set_csa(index, operationParam);
+    } else {
+        bool radio_up = platform_radio_state(index);
+        if (radio_up) {
+            v_secure_system("wl -i wl%d down", index);
+        }
+        v_secure_system("wl -i wl%d eht %d", index, (enable) ? 1 : 0);
+        wifi_hal_dbg_print("%s: wl%d eht changed to %d\n", __func__, index, (enable == true) ? 1 : 0);
+        platform_set_chanspec(index, operationParam, false);
+        if (radio_up) {
+            v_secure_system("wl -i wl%d up", index);
+        }
+    }
+}
+
+static bool platform_is_bss_up(char* ifname)
+{
+    FILE *fp;
+    char bss_state[16]={'\0'};
+
+    fp = (FILE *)v_secure_popen("r", "wl -i %s bss", ifname);
+    if (fp) {
+        fgets(bss_state, sizeof(bss_state), fp);
+        v_secure_pclose(fp);
+    }
+    return !strncmp(bss_state, "up", 2) ? true : false;
+}
+
+static void platform_bss_enable(char* ifname, bool enable)
+{
+    bool bss_enabled = platform_is_bss_up(ifname);
+
+    if (bss_enabled == enable) {
+        return;
+    }
+    if (enable) {
+        v_secure_system("wl -i %s bss up", ifname);
+    } else {
+        v_secure_system("wl -i %s bss down", ifname);
+    }
+}
+#endif

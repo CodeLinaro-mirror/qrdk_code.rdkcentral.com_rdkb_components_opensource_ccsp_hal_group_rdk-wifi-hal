@@ -1037,6 +1037,13 @@ extern int platform_get_sta_measurements(void *priv, const u8 *sta_addr, struct 
 #endif
 extern int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+void platform_set_eht(wifi_radio_index_t index, bool enable);
+void platform_switch_channel(wifi_interface_info_t *interface, struct csa_settings *settings);
+void platform_config_eht_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
+#endif
+
+
 platform_pre_init_t     	get_platform_pre_init_fn();
 platform_post_init_t    	get_platform_post_init_fn();
 platform_keypassphrase_default_t     get_platform_keypassphrase_default_fn();

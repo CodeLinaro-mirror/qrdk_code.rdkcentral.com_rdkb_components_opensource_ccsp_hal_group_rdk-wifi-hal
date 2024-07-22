@@ -6030,6 +6030,14 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
         return -1;
     }
 
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+    if ((radio->oper_param.channelWidth == WIFI_CHANNELBANDWIDTH_320MHZ) && (radio->oper_param.variant & WIFI_80211_VARIANT_BE)) {
+        goto Exit;
+    } else {
+        platform_set_eht(radio->rdk_radio_index, (radio->oper_param.variant & WIFI_80211_VARIANT_BE) ? true : false);
+    }
+#endif
+
     if ((ret = nl80211_send_and_recv(msg, wiphy_set_info_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_info_print("%s:%d: Error updating dev:%d error: %d (%s)\n",
             __func__, __LINE__, radio->index, ret, strerror(-ret));
@@ -6092,8 +6100,10 @@ Exit:
         while (interface != NULL) {
             if (interface->bss_started) {
                 nl80211_interface_enable(interface->name, true);
-                if (update_hostap_interface_params(interface) != RETURN_OK)
+                if (update_hostap_interface_params(interface) != RETURN_OK) {
+                    wifi_hal_error_print("%s:%d - Failed to update_hostap_interface_params\n", __func__, __LINE__);
                     return RETURN_ERR;
+                }
 
                 interface->beacon_set = 0;
                 start_bss(interface);
@@ -6101,6 +6111,12 @@ Exit:
             interface = hash_map_get_next(radio->interface_map, interface);
         }
     }
+
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+    if ((radio->oper_param.channelWidth == WIFI_CHANNELBANDWIDTH_320MHZ) && (radio->oper_param.variant & WIFI_80211_VARIANT_BE)) {
+        platform_config_eht_chanspec(radio->rdk_radio_index, &radio->oper_param);
+    }
+#endif
 
     wifi_hal_info_print("%s:%d: Updating dev:%d successful\n",
             __func__, __LINE__, radio->index);
@@ -8357,6 +8373,13 @@ int wifi_drv_switch_channel(void *priv, struct csa_settings *settings)
     }
 
     nla_nest_end(msg, beacon_csa);
+
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+    if (settings->freq_params.bandwidth == 320) {
+        platform_switch_channel(interface, settings);
+        ret = 0;
+    } else
+#endif
     ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
     if (ret) {
         wifi_hal_info_print("nl80211: switch_channel failed err=%d (%s)\n", ret, strerror(-ret));
@@ -11320,7 +11343,13 @@ int wifi_drv_set_ap(void *priv, struct wpa_driver_ap_params *params)
     ret = nl80211_send_and_recv(msg, beacon_info_handler, &g_wifi_hal, NULL, NULL);
     if (ret != 0) {
         wifi_hal_error_print("%s:%d: Failed to set beacon parameter for interface: %s error: %d(%s)\n", __func__, __LINE__, interface->name, ret, strerror(-ret));
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+        if(radio->oper_param.channelWidth != WIFI_CHANNELBANDWIDTH_320MHZ) {
+#endif
         return -1;
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+        }
+#endif
     }
 #ifdef EAPOL_OVER_NL
     }
