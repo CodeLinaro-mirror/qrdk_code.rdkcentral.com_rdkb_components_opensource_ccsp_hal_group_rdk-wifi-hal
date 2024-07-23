@@ -199,6 +199,7 @@ INT wifi_hal_init()
 {
     unsigned int i;
     wifi_radio_info_t *radio;
+    platform_get_radio_caps_t get_radio_caps_fn;
     char *drv_name;
     platform_flags_init_t flags_init_fn;
     wifi_hal_info_print("%s:%d: start\n", __func__, __LINE__);
@@ -285,6 +286,13 @@ INT wifi_hal_init()
         }
     }
 #endif // CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT
+
+    if ((get_radio_caps_fn = get_platform_get_radio_caps_fn()) != NULL) {
+        wifi_hal_dbg_print("%s:%d: get platform radio capabilities\n", __func__, __LINE__);
+        for (i = 0; i < g_wifi_hal.num_radios; i++) {
+            get_radio_caps_fn(i);
+        }
+    }
 
     if ((flags_init_fn = get_platform_flags_init_fn()) != NULL) {
         wifi_hal_dbg_print("%s:%d: set platform specific flags\n", __func__, __LINE__);

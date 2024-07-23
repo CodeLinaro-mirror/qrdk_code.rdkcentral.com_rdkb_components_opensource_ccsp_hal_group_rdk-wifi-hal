@@ -360,6 +360,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
 
 #ifdef TCXB7_PORT // for Broadcom based platforms
@@ -390,6 +391,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
 
 #ifdef VNTXER5_PORT // for Qualcomm based platforms
@@ -420,6 +422,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
 
 #ifdef TCXB8_PORT // for Broadcom based platforms
@@ -450,6 +453,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
 
 
@@ -481,6 +485,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
 
 #ifdef XB10_PORT // for Broadcom based platforms
@@ -511,6 +516,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
 
 #ifdef SCXER10_PORT // for Broadcom based platforms
@@ -541,6 +547,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
   
 #ifdef CMXB7_PORT
@@ -571,6 +578,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
 
 #ifdef XLE_PORT // for Broadcom XLE
@@ -601,6 +609,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
 
 #ifdef SKYSR213_PORT // for Broadcom HUB6
@@ -631,6 +640,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_neighbor_report,
     platform_get_radio_phytemperature,
     platform_set_dfs,
+    platform_get_radio_caps,
 #endif
     
 };
@@ -2809,6 +2819,11 @@ platform_set_offload_mode_t get_platform_set_offload_mode_fn()
 platform_set_dfs_t get_platform_dfs_set_fn()
 {
     return driver_info.platform_set_dfs_fn;
+}
+
+platform_get_radio_caps_t get_platform_get_radio_caps_fn()
+{
+    return driver_info.platform_get_radio_caps_fn;
 }
 
 bool lsmod_by_name(const char *name)

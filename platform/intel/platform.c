@@ -1608,3 +1608,8 @@ int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *oper
 {
     return 0;
 }
+
+int platform_get_radio_caps(wifi_radio_index_t index)
+{
+    return 0;
+}

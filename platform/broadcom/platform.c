@@ -18,6 +18,19 @@
 #include <rdk_nl80211_hal.h>
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT 
 
+#if defined(XB10_PORT)
+#undef ENABLE
+#undef BW_20MHZ
+#undef BW_40MHZ
+#undef BW_80MHZ
+#undef BW_160MHZ
+#undef BW_320MHZ
+#define wpa_ptk _wpa_ptk
+#define wpa_gtk _wpa_gtk
+#define mld_link_info _mld_link_info
+#include <wifi/wlioctl.h>
+#endif // XB10_PORT
+
 #define BUFFER_LENGTH_WIFIDB 256
 #define BUFLEN_128  128
 #define BUFLEN_256 256
@@ -2325,3 +2338,206 @@ int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *oper
     }
     return RETURN_OK;
 }
+
+#if defined(XB10_PORT)
+
+static int get_rates(char *ifname, int *rates, size_t rates_size, unsigned int *num_rates)
+{
+    wl_rateset_t rs;
+
+    if (wl_ioctl(ifname, WLC_GET_CURR_RATESET, &rs, sizeof(wl_rateset_t)) < 0) {
+        wifi_hal_error_print("%s:%d: failed to get rateset for %s, err %d (%s)\n", __func__,
+            __LINE__, ifname, errno, strerror(errno));
+        return RETURN_ERR;
+    }
+
+    if (rates_size < rs.count) {
+        wifi_hal_error_print("%s:%d: rates size %zu is less than %u\n", __func__, __LINE__,
+            rates_size, rs.count);
+        rs.count = rates_size;
+    }
+
+    for (unsigned int i = 0; i < rs.count; i++) {
+        // clear basic rate flag and convert 500 kbps to 100 kbps units
+        rates[i] = (rs.rates[i] & 0x7f) * 5;
+    }
+    *num_rates = rs.count;
+
+    return RETURN_OK;
+}
+
+static void platform_get_radio_caps_common(wifi_radio_info_t *radio,
+    wifi_interface_info_t *interface)
+{
+    unsigned int num_rates;
+    int rates[WL_MAXRATES_IN_SET];
+    struct hostapd_iface *iface = &interface->u.ap.iface;
+
+    if (get_rates(interface->name, rates, ARRAY_SZ(rates), &num_rates) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: failed to get rates for %s\n", __func__, __LINE__,
+            interface->name);
+        return;
+    }
+
+    for (int i = 0; i < iface->num_hw_features; i++) {
+        if (iface->hw_features[i].num_rates >= num_rates) {
+            memcpy(iface->hw_features[i].rates, rates, num_rates * sizeof(rates[0]));
+            iface->hw_features[i].num_rates = num_rates;
+        }
+    }
+}
+
+static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_info_t *interface)
+{
+    // Set values from driver beacon, NL values are not valid.
+    static const u8 ext_cap[] = { 0x85, 0x00, 0x08, 0x02, 0x01, 0x00, 0x00, 0x40, 0x00, 0x40,
+        0x20 };
+    static const u8 ext_cap_mask[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff };
+    static const u8 ht_mcs[16] = { 0xff, 0xff, 0xff, 0xff };
+
+    struct hostapd_iface *iface = &interface->u.ap.iface;
+
+    radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_AP_UAPSD;
+
+    free(radio->driver_data.extended_capa);
+    radio->driver_data.extended_capa = malloc(sizeof(ext_cap));
+    memcpy(radio->driver_data.extended_capa, ext_cap, sizeof(ext_cap));
+    free(radio->driver_data.extended_capa_mask);
+    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap_mask));
+    memcpy(radio->driver_data.extended_capa_mask, ext_cap_mask, sizeof(ext_cap_mask));
+    radio->driver_data.extended_capa_len = sizeof(ext_cap);
+
+    for (int i = 0; i < iface->num_hw_features; i++) {
+        iface->hw_features[i].ht_capab = 0x11ef;
+        iface->hw_features[i].a_mpdu_params &= ~(0x07 << 2);
+        iface->hw_features[i].a_mpdu_params |= 0x05 << 2;
+        memcpy(iface->hw_features[i].mcs_set, ht_mcs, sizeof(ht_mcs));
+
+        for (int ch = 0; ch < iface->hw_features[i].num_channels; ch++) {
+            iface->hw_features[i].channels[ch].max_tx_power = 30; // dBm
+        }
+    }
+}
+
+static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_info_t *interface)
+{
+    static const u8 ext_cap[] = { 0x84, 0x00, 0x08, 0x02, 0x01, 0x00, 0x00, 0x40, 0x00, 0x40,
+        0x20 };
+    static const u8 ext_cap_mask[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff };
+    static const u8 ht_mcs[16] = { 0xff, 0xff, 0xff, 0xff };
+    static const u8 vht_mcs[8] = { 0xaa, 0xff, 0x00, 0x00, 0xaa, 0xff, 0x00, 0x20 };
+
+    struct hostapd_iface *iface = &interface->u.ap.iface;
+
+    radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_AP_UAPSD | WPA_DRIVER_FLAGS_DFS_OFFLOAD;
+
+    free(radio->driver_data.extended_capa);
+    radio->driver_data.extended_capa = malloc(sizeof(ext_cap));
+    memcpy(radio->driver_data.extended_capa, ext_cap, sizeof(ext_cap));
+    free(radio->driver_data.extended_capa_mask);
+    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap_mask));
+    memcpy(radio->driver_data.extended_capa_mask, ext_cap_mask, sizeof(ext_cap_mask));
+    radio->driver_data.extended_capa_len = sizeof(ext_cap);
+
+    for (int i = 0; i < iface->num_hw_features; i++) {
+        iface->hw_features[i].ht_capab = 0x01ef;
+        iface->hw_features[i].a_mpdu_params &= ~(0x07 << 2);
+        iface->hw_features[i].a_mpdu_params |= 0x05 << 2;
+        memcpy(iface->hw_features[i].mcs_set, ht_mcs, sizeof(ht_mcs));
+#if defined(TCXB7_PORT)
+        iface->hw_features[i].vht_capab = 0x0f8b69b5;
+#else
+        iface->hw_features[i].vht_capab = 0x0f8b69b6;
+#endif
+        memcpy(iface->hw_features[i].vht_mcs_set, vht_mcs, sizeof(vht_mcs));
+
+        for (int ch = 0; ch < iface->hw_features[i].num_channels; ch++) {
+            if (iface->hw_features[i].channels[ch].flag & HOSTAPD_CHAN_RADAR) {
+                iface->hw_features[i].channels[ch].max_tx_power = 24; // dBm
+            } else {
+                iface->hw_features[i].channels[ch].max_tx_power = 30; // dBm
+            }
+
+            /* Re-enable DFS channels disabled due to missing WPA_DRIVER_FLAGS_DFS_OFFLOAD flag */
+            if (iface->hw_features[i].channels[ch].flag & HOSTAPD_CHAN_DISABLED &&
+                iface->hw_features[i].channels[ch].flag & HOSTAPD_CHAN_RADAR) {
+                iface->hw_features[i].channels[ch].flag &= ~HOSTAPD_CHAN_DISABLED;
+            }
+        }
+    }
+}
+
+static void platform_get_radio_caps_6g(wifi_radio_info_t *radio, wifi_interface_info_t *interface)
+{
+    static const u8 ext_cap[] = { 0x84, 0x00, 0x48, 0x02, 0x01, 0x00, 0x00, 0x40, 0x00, 0x40,
+        0x21 };
+    static const u8 ext_cap_mask[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff };
+
+    struct hostapd_iface *iface = &interface->u.ap.iface;
+
+    free(radio->driver_data.extended_capa);
+    radio->driver_data.extended_capa = malloc(sizeof(ext_cap));
+    memcpy(radio->driver_data.extended_capa, ext_cap, sizeof(ext_cap));
+    free(radio->driver_data.extended_capa_mask);
+    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap_mask));
+    memcpy(radio->driver_data.extended_capa_mask, ext_cap_mask, sizeof(ext_cap_mask));
+    radio->driver_data.extended_capa_len = sizeof(ext_cap);
+
+    // MBSSID is not supported
+    radio->driver_data.extended_capa[WLAN_EXT_CAPAB_MULTIPLE_BSSID / 8] &=
+        ~(1 << (WLAN_EXT_CAPAB_MULTIPLE_BSSID % 8));
+
+    for (int i = 0; i < iface->num_hw_features; i++) {
+        for (int ch = 0; ch < iface->hw_features[i].num_channels; ch++) {
+            iface->hw_features[i].channels[ch].max_tx_power = 30; // dBm
+        }
+    }
+}
+
+int platform_get_radio_caps(wifi_radio_index_t index)
+{
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+
+    radio = get_radio_by_rdk_index(index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d failed to get radio for index: %d\n", __func__, __LINE__,
+            index);
+        return RETURN_ERR;
+    }
+
+#ifdef CONFIG_IEEE80211BE
+        radio->driver_data.capa.flags2 |= WPA_DRIVER_FLAGS2_MLO;
+#endif /* CONFIG_IEEE80211BE */
+
+    for (interface = hash_map_get_first(radio->interface_map); interface != NULL;
+        interface = hash_map_get_next(radio->interface_map, interface)) {
+
+        if (interface->vap_info.vap_mode == wifi_vap_mode_sta) {
+            continue;
+        }
+
+        platform_get_radio_caps_common(radio, interface);
+
+        if (strstr(interface->vap_info.vap_name, "2g")) {
+            platform_get_radio_caps_2g(radio, interface);
+        } else if (strstr(interface->vap_info.vap_name, "5g")) {
+            platform_get_radio_caps_5g(radio, interface);
+        } else if (strstr(interface->vap_info.vap_name, "6g")) {
+            platform_get_radio_caps_6g(radio, interface);
+        }
+    }
+
+    return RETURN_OK;
+}
+
+#else
+
+int platform_get_radio_caps(wifi_radio_index_t index)
+{
+    return RETURN_OK;
+}
+#endif // XB10_PORT

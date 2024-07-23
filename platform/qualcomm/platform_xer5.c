@@ -1173,3 +1173,8 @@ int wifi_setApRetrylimit(void *priv)
 
     return 0;
 }
+
+int platform_get_radio_caps(wifi_radio_index_t index)
+{
+    return RETURN_OK;
+}
