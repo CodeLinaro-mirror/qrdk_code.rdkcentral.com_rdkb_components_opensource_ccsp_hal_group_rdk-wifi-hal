@@ -869,6 +869,9 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
     int filtermode;
 #endif // CMXB7_PORT || _PLATFORM_RASPBERRYPI_
     //bssid_t null_mac = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+#if defined(VNTXER5_PORT)
+    char mld_ifname[32];
+#endif
 
     RADIO_INDEX_ASSERT(index);
     NULL_PTR_ASSERT(map);
@@ -916,7 +919,17 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                 continue;
             }
         }
-
+#if defined(VNTXER5_PORT)
+        if(vap->vap_mode == wifi_vap_mode_ap && (radio->oper_param.variant & WIFI_80211_VARIANT_BE))
+        {
+            if( platform_recreate_interface(radio, vap, &interface, true) != RETURN_OK)
+            {
+                wifi_hal_error_print("%s:%d: vap index:%d platform_recreate_interface failed\n", __func__,
+                                   __LINE__, vap->vap_index);
+                continue;
+            }
+        }
+#endif
         wifi_hal_dbg_print("%s:%d: vap index:%d interface:%s basic_transmit_rates:%s, "
             "oper_transmit_rates:%s, supp_transmit_rates:%s min_adv_mcs:%s "
             "6GOpInfoMinRate:%s\n", __func__, __LINE__, vap->vap_index, interface->name,
@@ -977,12 +990,37 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             if (vap->bridge_name[0] != '\0' && vap->u.bss_info.enabled) {
                 wifi_hal_info_print("%s:%d: interface:%s create bridge:%s\n", __func__, __LINE__,
                     interface->name, vap->bridge_name);
+#if defined(VNTXER5_PORT)
+                if(radio->oper_param.variant & WIFI_80211_VARIANT_BE)
+                {
+
+                    if (nl80211_remove_from_ovs_bridge(interface->name) != 0) {
+                        wifi_hal_error_print("%s:%d: interface:%s failed to remove from OVS bridge\n",
+                                __func__, __LINE__, interface->name);
+                    }
+
+                    if (radio->configured && radio->oper_param.enable) {
+                        wifi_hal_info_print("%s:%d: interface:%s set up\n", __func__, __LINE__,
+                            interface->name);
+                        nl80211_interface_enable(interface->name, true);
+                    }
+                    snprintf(mld_ifname, sizeof(mld_ifname), "mld%d",  vap->vap_index);
+                    if (nl80211_create_bridge(mld_ifname, vap->bridge_name) != 0) {
+                        wifi_hal_error_print("%s:%d: interface:%s failed to create bridge:%s\n",
+                            __func__, __LINE__, interface->name, vap->bridge_name);
+                        continue;
+                    }
+                    wifi_hal_info_print("%s:%d: interface:%s set bridge %s up\n", __func__, __LINE__,
+                         mld_ifname, vap->bridge_name);
+                }
+                else if (nl80211_create_bridge(interface->name, vap->bridge_name) != 0) {
+#else
                 if (nl80211_create_bridge(interface->name, vap->bridge_name) != 0) {
+#endif
                     wifi_hal_error_print("%s:%d: interface:%s failed to create bridge:%s\n",
                         __func__, __LINE__, interface->name, vap->bridge_name);
                     continue;
                 }
-
                 wifi_hal_info_print("%s:%d: interface:%s set bridge %s up\n", __func__, __LINE__,
                     interface->name, vap->bridge_name);
                 if (nl80211_interface_enable(vap->bridge_name, true) != 0) {
@@ -1080,6 +1118,13 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                 wifi_hal_info_print("%s:%d: interface:%s set %s\n", __func__, __LINE__,
                     interface->name, vap->u.bss_info.enabled ? "up" : "down");
                 nl80211_interface_enable(interface->name, vap->u.bss_info.enabled);
+#if defined(VNTXER5_PORT)
+                if(radio->oper_param.variant & WIFI_80211_VARIANT_BE)
+                {
+                    snprintf(mld_ifname, sizeof(mld_ifname), "mld%d", vap->vap_index);
+                    nl80211_interface_enable(mld_ifname, vap->u.bss_info.enabled);
+                }
+#endif
             }
 
             // set the vap mode on the interface

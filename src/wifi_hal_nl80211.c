@@ -2897,6 +2897,22 @@ int ovs_br_del_if(const char *brname, const char *ifname)
     return 0;
 }
 
+int nl80211_remove_from_ovs_bridge(const char *if_name)
+{
+    char ovs_brname[IFNAMSIZ];
+
+    if (access(OVS_MODULE, F_OK) == 0) {
+        if (ovs_if_get_br(ovs_brname, if_name) == 0) {
+            wifi_hal_dbg_print("%s:%d delete interface:%s mapping from ovs_brname:%s\n",  __func__, __LINE__, if_name, ovs_brname);
+            if(ovs_br_del_if(ovs_brname, if_name) != 0) {
+                wifi_hal_error_print("%s:%d deleting interface:%s on bridge:%s failed\n",  __func__, __LINE__, if_name, ovs_brname);
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
 int nl80211_remove_from_bridge(const char *if_name)
 {
     struct nl_sock *sk;
@@ -4812,7 +4828,7 @@ void interface_free(wifi_interface_info_t *interface)
     free(interface);
 }
 
-static int interface_info_handler(struct nl_msg *msg, void *arg)
+int interface_info_handler(struct nl_msg *msg, void *arg)
 {
     //unsigned int radio_index;
     wifi_radio_info_t *radio;
@@ -11332,7 +11348,6 @@ int wifi_drv_set_ap(void *priv, struct wpa_driver_ap_params *params)
 #endif /* HOSTAPD_VERSION */
 
 #ifdef CONFIG_IEEE80211BE
-    //TODO: TESTME
     ret = wifi_drv_set_ap_mlo(msg, interface, params);
     if(0 != ret) {
       wifi_hal_error_print(

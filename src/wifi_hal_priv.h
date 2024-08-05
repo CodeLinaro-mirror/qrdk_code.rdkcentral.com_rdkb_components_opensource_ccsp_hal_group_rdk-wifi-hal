@@ -793,6 +793,7 @@ int     nl80211_enable_ap(wifi_interface_info_t *interface, bool enable);
 int     nl80211_kick_device(wifi_interface_info_t *interface, mac_address_t mac);
 int     nl80211_create_bridge(const char *if_name, const char *br_name);
 int     nl80211_remove_from_bridge(const char *if_name);
+int     nl80211_remove_from_ovs_bridge(const char *if_name);
 int     nl80211_update_interface(wifi_interface_info_t *interface);
 int     nl80211_interface_enable(const char *ifname, bool enable);
 void    nl80211_steering_event(UINT steeringgroupIndex, wifi_steering_event_t *event);
@@ -840,6 +841,7 @@ struct nl_msg *nl80211_drv_vendor_cmd_msg(int nl80211_id, wifi_interface_info_t 
 int nl80211_send_and_recv(struct nl_msg *msg, int (*valid_handler)(struct nl_msg *, void *),
     void *valid_data, int (*valid_finish_handler)(struct nl_msg *, void *),
     void *valid_finish_data);
+int interface_info_handler(struct nl_msg *msg, void *arg);
 
 #if HOSTAPD_VERSION >= 210 //2.10
 int wifi_drv_vendor_cmd(void *priv, unsigned int vendor_id,
@@ -1042,6 +1044,10 @@ extern int platform_get_radio_info(void *priv, struct intel_vendor_radio_info *r
 extern int platform_get_sta_measurements(void *priv, const u8 *sta_addr, struct intel_vendor_sta_info *sta_info);
 #endif
 extern int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
+#if defined(VNTXER5_PORT)
+int platform_recreate_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
+                                      wifi_interface_info_t **interface, bool create_mld);
+#endif
 
 #if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
 void platform_set_eht(wifi_radio_index_t index, bool enable);

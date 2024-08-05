@@ -40,6 +40,9 @@
 #define MAX_DEFAULT_VALUE_SIZE 128
 #define FACTORY_DEFAULTS_FILE "/tmp/factory_nvram.data"
 
+#define QCA_MAX_CMD_SZ 128
+#define MLD_PREFIX "mld"
+
 static const char* getRadiusCfgFile = "radius.cfg";
 
 typedef enum radio_band {
@@ -723,12 +726,6 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
     return 0;
 }
 
-int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
-{
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
-    return 0;
-}
-
 int platform_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 {
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
@@ -1179,18 +1176,38 @@ int platform_get_radio_caps(wifi_radio_index_t index)
     return RETURN_OK;
 }
 
+static int del_interface_by_vap_index(unsigned int vap_index)
+{
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+    unsigned int i;
+
+    for (i = 0; i < g_wifi_hal.num_radios; i++) {
+
+        radio = &g_wifi_hal.radio_info[i];
+        interface = hash_map_get_first(radio->interface_map);
+
+        while (interface != NULL) {
+            if (interface->vap_info.vap_index == vap_index) {
+                wifi_hal_info_print("%s:%d: Removing vap_index:[%d] from g_wifi_hal.radio_infop[%d]\n",__func__, __LINE__, vap_index, i);
+                hash_map_remove(radio->interface_map, interface->name);
+                hash_map_destroy(interface->acl_map);
+                interface_free(interface);
+                return 0;
+            }
+            interface = hash_map_get_next(radio->interface_map, interface);
+        }
+    }
+    wifi_hal_info_print("%s:%d: vap_index:[%d] has no interface info\n",__func__, __LINE__, vap_index);
+    return 0;
+}
+
 #ifdef CONFIG_IEEE80211BE
 int wifi_drv_set_ap_mlo(struct nl_msg *msg, void *priv, struct wpa_driver_ap_params *params) {
 #ifdef CONFIG_MLO
     wifi_interface_info_t *interface = (wifi_interface_info_t *) priv;
     int res = 0;
-
-    if (params->reconfig) {
-        if ((res = nla_put_flag(msg, NL80211_ATTR_RECONFIG))) {
-            return res;
-        }
-    }
-
+    wifi_hal_dbg_print("%s:%d: params->num_mlo_links: %d\n", __func__, __LINE__, params->num_mlo_links);
     if (params->num_mlo_links) {
         int i;
         struct nlattr *link_ids;
@@ -1198,6 +1215,7 @@ int wifi_drv_set_ap_mlo(struct nl_msg *msg, void *priv, struct wpa_driver_ap_par
 
         link_ids = nla_nest_start(msg, NL80211_ATTR_MLD_LINK_IDS);
         if (link_ids == NULL) {
+            wifi_hal_error_print("%s:%d: link_ids is NULL\n", __func__, __LINE__);
             return -1;
         }
         for (i = 0; i < params->num_mlo_links; i++) {
@@ -1223,6 +1241,7 @@ int wifi_drv_set_ap_mlo(struct nl_msg *msg, void *priv, struct wpa_driver_ap_par
         }
         nla_nest_end(msg, mac_addrs);
     }
+    wifi_hal_dbg_print("%s:%d: EXIT\n", __func__, __LINE__);
     return res;
 #else
 #error "The wifi_drv_set_ap_mlo is not implemented"
@@ -1245,39 +1264,414 @@ void wifi_drv_get_phy_eht_cap_mac(struct eht_capabilities *eht_capab, struct nla
 
 int update_hostap_mlo(wifi_interface_info_t *interface) {
 #ifdef CONFIG_MLO
-    /* TODO: add correct way to configure MLD. These changes are done only for
-    * testing wifi-7 single-link connection */
     struct hostapd_bss_config *const conf = &interface->u.ap.conf;
     struct hostapd_data *const hapd = &interface->u.ap.hapd;
 
+    wifi_hal_dbg_print("%s:%d: ENTER\n", __func__, __LINE__);
+    if(hapd->iface->interfaces->mlds.next == NULL)
+    {
+        dl_list_init(&hapd->iface->interfaces->mlds);
+        wifi_hal_info_print("%s:%d: init dl_list_init(&hapd->iface->interfaces.mld\n", __func__, __LINE__);
+    }
+    else
+    {
+        wifi_hal_info_print("%s:%d: Not initializing dl_list_init(&hapd->iface->interfaces.mld Again\n",
+                                                                                       __func__, __LINE__);
+    }
     if (!conf->disable_11be) {
-        //mld_link_macs
-        os_memcpy(conf->mld_link_mac_list.addr, hapd->own_addr, ETH_ALEN);
+        wifi_hal_info_print("%s:%d: hostap disable_11be is false\n", __func__, __LINE__);
+        //mld_link_mac_list
+        os_memcpy(&(conf->mld_link_mac_list.addr[0]), hapd->own_addr, ETH_ALEN);
         conf->mld_link_mac_list.num_links = 1;
 
         //mld_mac_addr
         os_memcpy(conf->mld_mac_addr, hapd->own_addr, ETH_ALEN);
 
-        //TODO: TESTME
-        //mld_link_interfaces
-        // os_free(conf->mld_link_interface_list);
-        // conf->mld_link_interface_list = os_zalloc(sizeof(*conf->mld_link_interface_list));
-        // os_memcpy(conf->mld_link_interface_list->ifname[0], interface->name, MAX_IFNAME - 1);
-        // conf->mld_link_interface_list->ifname[0][MAX_IFNAME - 1] = '\0';
-        // conf->mld_link_interface_list->num_links = 1;
-
         //mld_link_ids
-        conf->mld_link_id_list.link_id[0] = 0;
+        conf->mld_link_id_list.link_id[0] = interface->vap_info.radio_index;
         conf->mld_link_id_list.num_links = 1;
+        wifi_hal_dbg_print("%s:%d: Setting MLD-link-MAC: " MACSTR " link ID: %d MLD_MAC: " MACSTR "\n",
+                                          __func__, __LINE__, MAC2STR(conf->mld_link_mac_list.addr[0]),
+                                          conf->mld_link_id_list.link_id[0], MAC2STR(conf->mld_mac_addr));
     } else {
         os_memset(&conf->mld_link_mac_list, 0, sizeof(conf->mld_link_mac_list));
         os_memset(conf->mld_mac_addr, 0, sizeof(conf->mld_mac_addr));
         os_memset(&conf->mld_link_id_list, 0, sizeof(conf->mld_link_id_list));
     }
+    wifi_hal_dbg_print("%s:%d: EXIT\n", __func__, __LINE__);
 
     return RETURN_OK;
 #else
 #error "The update_hostap_mlo is not implemented"
 #endif /* CONFIG_MLO */
 }
+
 #endif /* CONFIG_IEEE80211BE */
+
+static int configure_hostap_interface(wifi_radio_info_t *radio, wifi_interface_info_t *interface,
+                              wifi_vap_info_t *vap)
+{
+    int filtermode;
+    char mld_ifname[32];
+
+    wifi_hal_dbg_print("%s:%d: vap index:%d interface:%s basic_transmit_rates:%s, "
+            "oper_transmit_rates:%s, supp_transmit_rates:%s min_adv_mcs:%s "
+            "6GOpInfoMinRate:%s\n", __func__, __LINE__, vap->vap_index, interface->name,
+            vap->u.bss_info.preassoc.basic_data_transmit_rates,
+            vap->u.bss_info.preassoc.operational_data_transmit_rates,
+            vap->u.bss_info.preassoc.supported_data_transmit_rates,
+            vap->u.bss_info.preassoc.minimum_advertised_mcs,
+            vap->u.bss_info.preassoc.sixGOpInfoMinRate);
+
+    nl80211_interface_enable(interface->name, false);
+
+    wifi_hal_info_print("%s:%d: interface:%s set mode:%d\n", __func__, __LINE__,
+        interface->name, vap->vap_mode);
+    if (nl80211_update_interface(interface) != 0) {
+        wifi_hal_error_print("%s:%d: interface:%s failed to set mode %d\n",__func__, __LINE__,
+            interface->name, vap->vap_mode);
+        return RETURN_ERR;
+    }
+
+    wifi_hal_info_print("%s:%d: interface:%s radio configured:%d radio enabled:%d\n",
+        __func__, __LINE__, interface->name, radio->configured, radio->oper_param.enable);
+    if (radio->configured && radio->oper_param.enable) {
+        wifi_hal_info_print("%s:%d: interface:%s set up\n", __func__, __LINE__,
+            interface->name);
+        nl80211_interface_enable(interface->name, true);
+    }
+
+    if (vap->vap_mode == wifi_vap_mode_ap) {
+        wifi_hal_info_print("%s:%d: interface:%s bss enabled:%d bridge:%s\n", __func__,
+            __LINE__, interface->name, vap->u.bss_info.enabled, vap->bridge_name);
+        if (vap->bridge_name[0] != '\0' && vap->u.bss_info.enabled) {
+            wifi_hal_info_print("%s:%d: interface:%s create bridge:%s\n", __func__, __LINE__,
+                interface->name, vap->bridge_name);
+
+            if(!(radio->oper_param.variant & WIFI_80211_VARIANT_BE))
+            {
+                if (nl80211_remove_from_ovs_bridge(interface->name) != 0) {
+                    wifi_hal_error_print("%s:%d: interface:%s failed to remove from OVS bridge\n",
+                            __func__, __LINE__, interface->name);
+                }
+
+                if (radio->configured && radio->oper_param.enable) {
+                    wifi_hal_info_print("%s:%d: interface:%s set up\n", __func__, __LINE__,
+                        interface->name);
+                    nl80211_interface_enable(interface->name, true);
+                }
+                snprintf(mld_ifname, sizeof(mld_ifname), "%s%d", MLD_PREFIX, vap->vap_index);
+                if (nl80211_create_bridge(mld_ifname, vap->bridge_name) != 0) {
+                    wifi_hal_error_print("%s:%d: interface:%s failed to create bridge:%s\n",
+                        __func__, __LINE__, interface->name, vap->bridge_name);
+                    return RETURN_ERR;
+                }
+                wifi_hal_info_print("%s:%d: interface:%s set bridge %s up\n", __func__, __LINE__,
+                        mld_ifname, vap->bridge_name);
+            }
+            else if (nl80211_create_bridge(interface->name, vap->bridge_name) != 0) {
+                wifi_hal_error_print("%s:%d: interface:%s failed to create bridge:%s\n",
+                    __func__, __LINE__, interface->name, vap->bridge_name);
+                return RETURN_ERR;
+            }
+            wifi_hal_info_print("%s:%d: interface:%s set bridge %s up\n", __func__, __LINE__,
+                interface->name, vap->bridge_name);
+            if (nl80211_interface_enable(vap->bridge_name, true) != 0) {
+                wifi_hal_error_print("%s:%d: interface:%s failed to set bridge %s up\n",
+                    __func__, __LINE__, interface->name, vap->bridge_name);
+                return RETURN_ERR;
+            }
+        }
+
+        wifi_hal_info_print("%s:%d: interface:%s update hostapd params\n", __func__, __LINE__,
+                                interface->name);
+        if (update_hostap_interface_params(interface) != RETURN_OK) {
+            wifi_hal_error_print("%s:%d: interface:%s failed to update hostapd params\n",
+                __func__, __LINE__, interface->name);
+            return RETURN_ERR;
+        }
+
+        wifi_hal_info_print("%s:%d: interface:%s vap_initialized:%d\n", __func__, __LINE__,
+                interface->name, interface->vap_initialized);
+
+        interface->vap_initialized = true;
+        wifi_hal_info_print("%s:%d: radio index:%d update hostapd interfaces\n", __func__,
+            __LINE__, radio->index);
+        if (update_hostap_interfaces(radio)!= RETURN_OK) {
+            wifi_hal_error_print("%s:%d: radio index:%d failed to update hostapd "
+                "interfaces\n", __func__, __LINE__, radio->index);
+            return RETURN_ERR;
+        }
+        if (vap->u.bss_info.enabled && radio->configured && radio->oper_param.enable) {
+            wifi_hal_info_print("%s:%d: interface:%s enable ap\n", __func__,
+                __LINE__, interface->name);
+            interface->beacon_set = 0;
+            start_bss(interface);
+            interface->bss_started = true;
+        }
+
+        if (radio->configured && radio->oper_param.enable) {
+            wifi_hal_info_print("%s:%d: interface:%s set %s\n", __func__, __LINE__,
+                interface->name, vap->u.bss_info.enabled ? "up" : "down");
+            nl80211_interface_enable(interface->name, vap->u.bss_info.enabled);
+            if(!(radio->oper_param.variant & WIFI_80211_VARIANT_BE))
+            {
+                snprintf(mld_ifname, sizeof(mld_ifname), "%s%d", MLD_PREFIX, vap->vap_index);
+                nl80211_interface_enable(mld_ifname, vap->u.bss_info.enabled);
+            }
+        }
+
+        // set the vap mode on the interface
+        interface->vap_info.vap_mode = vap->vap_mode;
+
+        //Call vendor HAL
+        if (vap->u.bss_info.mac_filter_enable == TRUE) {
+            if (vap->u.bss_info.mac_filter_mode == wifi_mac_filter_mode_black_list) {
+                //blacklist
+                filtermode = 2;
+            } else {
+                //whitelist
+                filtermode = 1;
+            }
+        } else {
+            //disabled
+            filtermode  = 0;
+        }
+        wifi_hal_info_print("%s:%d: vap index:%d set mac filter mode:%d\n", __func__, __LINE__,
+            vap->vap_index, filtermode);
+        if (wifi_setApMacAddressControlMode(vap->vap_index, filtermode) < 0) {
+            wifi_hal_error_print("%s:%d: vap index:%d failed to set mac filter\n", __func__,
+                __LINE__, vap->vap_index);
+            return RETURN_ERR;
+        }
+
+        re_configure_steering_mac_list(interface);
+
+        wifi_hal_info_print("%s:%d: vap index:%d set power:%d\n",  __func__, __LINE__,
+            vap->vap_index, vap->u.bss_info.mgmtPowerControl);
+        if (wifi_setApManagementFramePowerControl(vap->vap_index,
+            vap->u.bss_info.mgmtPowerControl) != RETURN_OK) {
+            wifi_hal_error_print("%s:%d: vap index:%d failed to set power %d\n", __func__,
+                __LINE__, vap->vap_index, vap->u.bss_info.mgmtPowerControl);
+        }
+    }
+
+    return RETURN_OK;
+}
+
+int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+{
+    #define MAX_INTERFACE_IDX 30
+    wifi_radio_info_t *radio = NULL;
+    wifi_interface_info_t *interface = NULL;
+    wifi_interface_info_t *new_intf = NULL;
+    int existing_vap_indices = 0;
+    int i;
+    wifi_vap_info_t old_vap_info = {0};
+
+    wifi_hal_dbg_print("%s:%d Enter\n",__func__,__LINE__);
+
+    radio = get_radio_by_rdk_index(index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d:Could not find radio index:%d\n", __func__, __LINE__, index);
+        return RETURN_ERR;
+    }
+
+    if(!radio->configured)
+    {
+        wifi_hal_info_print("%s:%d: Radio is getting configured for the first time. No need of vap re-creation\n",
+                                                                                        __func__, __LINE__);
+        return RETURN_OK;
+    }
+
+    interface = hash_map_get_first(radio->interface_map);
+    if (interface == NULL ) {
+        wifi_hal_error_print("%s:%d: Interface map is empty for radio\n", __func__, __LINE__);
+        return RETURN_OK;
+    }
+
+    while (interface != NULL) {
+        if(interface->vap_info.vap_index > 0)
+        {
+            existing_vap_indices |= 1<<interface->vap_info.vap_index;
+        }
+        interface = hash_map_get_next(radio->interface_map, interface);
+    }
+
+    for(i=0; i < MAX_INTERFACE_IDX; i++)
+    {
+        if(!(existing_vap_indices & 1<<i))
+        {
+            continue;
+        }
+
+        if ((interface = get_interface_by_vap_index(i)) == NULL)
+        {
+            wifi_hal_error_print("%s:%d: vap index:%d Interface should be created first to get the MLD addr\n",
+                                __func__, __LINE__, i);
+            continue;
+        }
+
+        memcpy(&old_vap_info, &interface->vap_info, sizeof(wifi_vap_info_t));
+
+        if(radio->oper_param.variant & WIFI_80211_VARIANT_BE && !(operationParam->variant & WIFI_80211_VARIANT_BE))
+        {
+            // Moving from 11BE to non 11BE mode
+            wifi_hal_error_print("%s:%d: 11BE mode is disabled. Recreate VAPs w/o MLD address. [%d -> %d]\n",
+                                    __func__, __LINE__, radio->oper_param.variant, operationParam->variant);
+            if(platform_recreate_interface(radio, &old_vap_info, &new_intf, false) != RETURN_OK)
+            {
+                wifi_hal_error_print("%s:%d: Failed to recreate VAP index %d without MLD address.\n",
+                                                __func__, __LINE__, i);
+                continue;
+            }
+        }
+        else if(operationParam->variant & WIFI_80211_VARIANT_BE && !(radio->oper_param.variant & WIFI_80211_VARIANT_BE))
+        {
+            // Moving from non 11BE to 11BE mode
+            wifi_hal_error_print("%s:%d: 11BE mode is enabled. Recreate VAPs with MLD address. [%d -> %d]\n",
+                                    __func__, __LINE__, radio->oper_param.variant, operationParam->variant);
+            if(platform_recreate_interface(radio, &old_vap_info, &new_intf, true) != RETURN_OK)
+            {
+                wifi_hal_error_print("%s:%d: Failed to recreate VAP index %d with MLD address.\n",
+                                                __func__, __LINE__, i);
+                continue;
+            }
+        }
+        else
+        {
+            wifi_hal_dbg_print("%s:%d: Vap re-creation is not required!\n", __func__, __LINE__);
+            return 0;
+        }
+    }
+    wifi_hal_dbg_print("%s:%d Exit\n",__func__,__LINE__);
+    return 0;
+}
+
+int platform_recreate_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
+                                             wifi_interface_info_t **interface, bool create_mld)
+{
+
+    char ifname[32];
+    char mld_ifname[32];
+    char cmd[QCA_MAX_CMD_SZ];
+    struct nl_msg *msg;
+    wifi_interface_info_t *intf;
+    int ret;
+
+    wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
+
+    if(get_interface_name_from_vap_index(vap->vap_index, ifname) != RETURN_OK )
+    {
+        wifi_hal_error_print("%s:%d: vap index:%d failed to get interface name from vap index\n",
+                            __func__, __LINE__, vap->vap_index);
+                            return RETURN_ERR;
+    }
+
+    if ((intf = get_interface_by_vap_index(vap->vap_index)) == NULL)
+    {
+        wifi_hal_error_print("%s:%d: vap index:%d Interface should be created first to get the MLD addr\n",
+                            __func__, __LINE__, vap->vap_index);
+        return RETURN_ERR;
+    }
+
+    nl80211_remove_from_ovs_bridge(ifname);
+    snprintf(cmd, sizeof(cmd), "wlanconfig %s destroy", ifname);
+    wifi_hal_info_print("%s:%d: Executing %s\n", __func__, __LINE__, cmd);
+    system(cmd);
+
+    memset(cmd, 0, sizeof(cmd));
+    snprintf(cmd, sizeof(cmd), "iw dev | grep -i mld%d", vap->vap_index);
+    wifi_hal_info_print("%s:%d: Executing %s\n", __func__, __LINE__, cmd);
+
+    snprintf(mld_ifname, sizeof(mld_ifname), "mld%d", vap->vap_index);
+    if(system(cmd) == 0)
+    {
+        nl80211_remove_from_ovs_bridge(mld_ifname);
+        memset(cmd, 0, sizeof(cmd));
+        snprintf(cmd, sizeof(cmd), "iw dev mld%d del", vap->vap_index);
+        wifi_hal_info_print("%s:%d: Executing %s\n", __func__, __LINE__, cmd);
+        system(cmd);
+    }
+    else
+    {
+        wifi_hal_info_print("%s:%d: MLD not present. Not trying to delete it.\n", __func__, __LINE__);
+    }
+
+    if(create_mld)
+    {
+        snprintf(cmd, sizeof(cmd), "iw phy mld-phy0 interface add mld%d type __ap mld_addr " MACSTR,
+                                                        vap->vap_index, MAC2STR(intf->mac));
+        wifi_hal_info_print("%s:%d: Executing %s\n", __func__, __LINE__, cmd);
+        system(cmd);
+    }
+
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, 0, NL80211_CMD_NEW_INTERFACE);
+    if (msg == NULL) {
+        return RETURN_ERR;
+    }
+
+    if (nla_put_u32(msg, NL80211_ATTR_WIPHY, radio->index) < 0) {
+        nlmsg_free(msg);
+        return RETURN_ERR;
+    }
+
+    if (nla_put_string(msg, NL80211_ATTR_IFNAME, ifname) < 0) {
+        nlmsg_free(msg);
+        return RETURN_ERR;
+    }
+
+    if (nla_put_u32(msg, NL80211_ATTR_IFTYPE, is_wifi_hal_vap_mesh_sta(vap->vap_index) ?
+        NL80211_IFTYPE_STATION : NL80211_IFTYPE_AP) < 0) {
+        nlmsg_free(msg);
+        return RETURN_ERR;
+    }
+
+    if (nla_put(msg, NL80211_ATTR_MAC, ETH_ALEN, intf->mac) < 0) {
+        nlmsg_free(msg);
+        return RETURN_ERR;
+    }
+
+    if(create_mld)
+    {
+        wifi_hal_dbg_print("%s:%d:Adding MLD addr " MACSTR " for vap index:%d ifname: %s\n", __func__, __LINE__,
+                                                       MAC2STR(intf->mac), vap->vap_index, ifname);
+        if (nla_put(msg, NL80211_ATTR_MLD_MAC, ETH_ALEN, intf->mac) < 0) {
+            nlmsg_free(msg);
+            wifi_hal_error_print("%s:%d: Error adding NL80211_ATTR_MLD_MAC to ifname: %s dev:%d\n",
+                                                    __func__, __LINE__, ifname, radio->index);
+            return RETURN_ERR;
+        }
+    }
+
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    del_interface_by_vap_index(vap->vap_index);
+
+    if ((ret = nl80211_send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
+        wifi_hal_error_print("%s:%d: Error creating %s interface on dev:%d error: %d (%s)\n", __func__, __LINE__,
+            ifname, radio->index, ret, strerror(-ret));
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+        return RETURN_ERR;
+    }
+
+    if ((intf = get_interface_by_vap_index(vap->vap_index)) != NULL) {
+        wifi_hal_dbg_print("%s:%d:interface for vap index:%d updated\n", __func__, __LINE__,
+            vap->vap_index);
+
+        memcpy(&intf->vap_info, vap, sizeof(wifi_vap_info_t));
+        nl80211_interface_enable(intf->name, true);
+    }
+    if(*interface == NULL)
+    {
+// This is platform_set_radio_pre_init case
+        if(configure_hostap_interface(radio, intf, vap) != RETURN_OK)
+        {
+            wifi_hal_error_print("%s:%d: Failed to configure AP interface for VAP index %d.\n",
+                                            __func__, __LINE__, vap->vap_index);
+        }
+    }
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    *interface = intf;
+    return RETURN_OK;
+}
