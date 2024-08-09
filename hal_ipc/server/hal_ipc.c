@@ -931,7 +931,6 @@ static void *rdk_hal_server_func(void *arg)
     hal_ipc_processor_t	serv_processor;
     hal_ipc_node_t *p_ipc_node = (hal_ipc_node_t *)arg;
     unsigned char *tmp;
-    unsigned int total_sent = 0;
     unsigned char break_cycle = 0;
 
     unsigned char *ptr;

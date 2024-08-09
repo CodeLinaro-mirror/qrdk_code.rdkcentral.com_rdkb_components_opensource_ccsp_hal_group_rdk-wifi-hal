@@ -12577,7 +12577,6 @@ int nl80211_dfs_radar_cac_aborted(wifi_interface_info_t *interface, int freq, in
     wifi_radio_operationParam_t radio_param;
     u8 oper_centr_freq_seg0_idx = 0;
     u8 oper_centr_freq_seg1_idx = 0;
-    char country[8];
 
     sec_chan_offset = 0; freq = 0;
     wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d cf2:%d sec_chan:%d bandwidth:%d ht_enabled:%d dfs_cac_ms:%u \n", __func__, __LINE__,
@@ -12591,7 +12590,6 @@ int nl80211_dfs_radar_cac_aborted(wifi_interface_info_t *interface, int freq, in
 
     radio_param = radio->oper_param;
     if(bandwidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
-        int Chan_width_80MHz = CHANWIDTH_80MHZ;
         hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_80MHZ);
         interface->u.ap.iface.conf->secondary_channel = get_sec_channel_offset(radio, freq);
     }
@@ -12631,7 +12629,6 @@ int nl80211_dfs_radar_cac_finished(wifi_interface_info_t *interface, int freq, i
 #ifdef CMXB7_PORT
     wifi_radio_info_t *radio;
     wifi_radio_operationParam_t radio_param;
-    char country[8];
     u8 channel;
 
     radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
@@ -12664,12 +12661,6 @@ int nl80211_dfs_pre_cac_expired (wifi_interface_info_t *interface, int freq, int
                                int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
 {
 #ifdef CMXB7_PORT
-    wifi_radio_info_t *radio;
-    wifi_radio_operationParam_t radio_param;
-    u8 oper_centr_freq_seg0_idx = 0;
-    u8 oper_centr_freq_seg1_idx = 0;
-    char country[8];
-
     if (update_channel_flags() != 0) {
         wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
     }
@@ -12702,7 +12693,6 @@ int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int 
     wifi_radio_operationParam_t radio_param;
     u8 oper_centr_freq_seg0_idx = 0;
     u8 oper_centr_freq_seg1_idx = 0;
-    enum dfs_channel_type channel_type = DFS_ANY_CHANNEL;
     int dfs_start = 52, dfs_end = 144;
 
     if( strncmp(interface->name, "wlan2", strlen(interface->name)) ) {
@@ -12727,7 +12717,6 @@ int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int 
     radio_param = radio->oper_param;
 
     if(bandwidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
-        int Chan_width_80MHz = CHANWIDTH_80MHZ;
         hostapd_set_oper_chwidth(interface->u.ap.hapd.iconf, CHANWIDTH_80MHZ);
         interface->u.ap.iface.conf->secondary_channel = get_sec_channel_offset(radio, freq);
     }

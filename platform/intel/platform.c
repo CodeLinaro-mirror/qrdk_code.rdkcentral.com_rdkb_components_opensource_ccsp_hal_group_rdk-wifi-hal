@@ -64,7 +64,7 @@ int platform_post_init(wifi_hal_post_init_t *post_init_struct)
     app_get_ap_assoc_dev_diag_res3_t get_diag_res3_fn           = NULL;
     app_get_neighbor_ap2_t           get_neighbor_ap2_fn        = NULL;
     app_get_radio_channel_stats_t    get_radio_channel_stats_fn = NULL;
-    app_get_radio_traffic_stats_t    get_radio_traffic_stats_fn = NULL;
+    //app_get_radio_traffic_stats_t    get_radio_traffic_stats_fn = NULL;
     wifi_hal_dbg_print("%s: Enter.\n", __FUNCTION__);
 
     if (post_init_struct->app_info->app_get_ap_assoc_dev_diag_res3_fn) {
@@ -182,8 +182,6 @@ int nvram_get_current_security_mode(wifi_security_modes_t *security_mode,int vap
 int platform_get_keypassphrase_default(char *password, int vap_index)
 {
     int ret = 0;
-    char cmMac[17] = {0};
-    char buff[128] = {0};
     char key[MAX_KEYPASSPHRASE_LEN] = {0};
     FILE *fp = NULL;
 

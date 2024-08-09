@@ -1012,7 +1012,7 @@ uint32_t _sign_extend_2x12_to_2x16(unsigned in_12_bit_numbers)
 
 static int _wlan_wifi_drv_to_hal_csi_data(wifi_csi_data_t *hal_csi, wifi_drv_csi_data_t *drv_csi)
 {
-    unsigned i, j, k, z = 0;
+    unsigned i, j, k;
     wifi_frame_info_t *hal_frame = &hal_csi->frame_info;
     wifi_drv_frame_info_t *drv_frame = &drv_csi->frame_info;
     int csi_matrix[CSI_MATRIX_DATA_SIZE] = { 0 };
