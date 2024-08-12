@@ -2594,22 +2594,19 @@ int nl80211_send_and_recv(struct nl_msg *msg,
     wifi_netlink_thread_info_t *nl_info = NULL;
 
     sprintf(thread_id, "%lu", pthread_self());
+
+    pthread_mutex_lock(&g_wifi_hal.nl_create_socket_lock);
     nl_info = hash_map_get(g_wifi_hal.netlink_socket_map, thread_id);
-
     if (!nl_info) {
-        nl_info = create_nl80211_socket();
-        if (!nl_info) {
-            return -1;
+        if ((nl_info = create_nl80211_socket())) {
+            hash_map_put(g_wifi_hal.netlink_socket_map, strdup(thread_id), nl_info);
         }
+    }
+    pthread_mutex_unlock(&g_wifi_hal.nl_create_socket_lock);
 
-        pthread_mutex_lock(&g_wifi_hal.nl_create_socket_lock);
-        hash_map_put(g_wifi_hal.netlink_socket_map, strdup(thread_id), nl_info);
-        pthread_mutex_unlock(&g_wifi_hal.nl_create_socket_lock);
-    } 
-
-    return execute_send_and_recv(nl_info->nl_cb, nl_info->nl, msg, 
-                    valid_handler, valid_data, valid_finish_handler, 
-                    valid_finish_data);
+    return (nl_info ? execute_send_and_recv(nl_info->nl_cb, nl_info->nl, msg,
+                    valid_handler, valid_data, valid_finish_handler,
+                    valid_finish_data) : -1);
 }
 
 static int family_handler(struct nl_msg *msg, void *arg)
@@ -11432,11 +11429,13 @@ int wifi_hal_purgeScanResult(unsigned int vap_index, unsigned char *sta_mac)
             interface = hash_map_get_next(radio->interface_map, interface);
         }
         if ((interface != NULL) && (interface->scan_info_map != NULL)) {
+            void *free_scan_info_map;
             key = to_mac_str(sta_mac, sta_mac_str);
             wifi_hal_dbg_print("%s:%d: [SCAN] clear old ssid entry %s\r\n", __func__, __LINE__, key);
             pthread_mutex_lock(&interface->scan_info_mutex);
-            free(hash_map_remove(interface->scan_info_map, key));
+            free_scan_info_map = hash_map_remove(interface->scan_info_map, key);
             pthread_mutex_unlock(&interface->scan_info_mutex);
+            free(free_scan_info_map);
         } else {
             return RETURN_ERR;
         }
