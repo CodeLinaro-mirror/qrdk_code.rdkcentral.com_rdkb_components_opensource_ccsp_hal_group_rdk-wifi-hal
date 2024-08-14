@@ -491,7 +491,12 @@ const wifi_driver_info_t  driver_info = {
 #ifdef XB10_PORT // for Broadcom based platforms
     "xb10",
     "dhd",
+#ifdef WPS_VBVXB10_INFO
     {"Xfinity Wireless Gateway","Technicolor","XB10","CGM601TCOM","Model Description","Model URL","267","WPS Access Point","Manufacturer URL"},
+#endif
+#ifdef WPS_SERCOMMXB10_INFO
+    {"Xfinity Wireless Gateway","Sercomm","XB10","SG417DBCT","Model Description","Model URL","267","WPS Access Point","Manufacturer URL"},
+#endif
     platform_pre_init,
     platform_post_init,
     platform_set_radio,
