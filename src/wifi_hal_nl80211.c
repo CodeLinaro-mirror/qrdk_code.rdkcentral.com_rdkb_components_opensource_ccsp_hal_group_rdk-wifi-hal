@@ -4968,9 +4968,7 @@ int init_nl80211()
     for (int i = 0; i < MAX_NUM_RADIOS; i++) {
         g_wifi_hal.radio_info[i].index = -1;
     }
-#ifdef CONFIG_WIFI_EMULATOR
     init_interface_map();
-#endif
 #if !defined(VNTXER5_PORT)
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, NLM_F_DUMP, NL80211_CMD_GET_WIPHY);
     if (msg == NULL) {

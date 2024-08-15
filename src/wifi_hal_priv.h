@@ -1094,8 +1094,8 @@ int str_list_append(char *dest, size_t dest_size, const char *src);
 int wifi_ieee80211Variant_to_str(char *dest, size_t dest_size, wifi_ieee80211Variant_t variant);
 int wifi_channelBandwidth_to_str(char *dest, size_t dest_size, wifi_channelBandwidth_t bandwidth);
 int wifi_bitrate_to_str(char *dest, size_t dest_size, wifi_bitrate_t bitrate);
+void init_interface_map(void);
 #ifdef CONFIG_WIFI_EMULATOR
-void init_interface_map();
 void rearrange_interfaces_map();
 void update_interfaces_map(unsigned int phy_index, unsigned int interface_radio_index);
 void update_interface_names(unsigned int phy_index, char *interface_name);
