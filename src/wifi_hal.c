@@ -91,6 +91,10 @@ static unsigned char g_vapSmac[MAX_VAP][MAC_ADDRESS_LEN] = {'\0'};
 extern const struct wpa_driver_ops g_wpa_supplicant_driver_nl80211_ops;
 #endif
 
+#if !defined(CMXB7_PORT)
+wifi_hal_priv_t g_wifi_hal;
+#endif
+
 INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
 {
     unsigned int i;

@@ -317,7 +317,9 @@ void init_oem_config(wifi_interface_info_t *interface)
     strcpy(interface->model_description, device_info.model_description);
     strcpy(interface->model_url, device_info.model_url);
 
+#if !defined(PLATFORM_LINUX)
     conf->ap_vlan = interface->vlan;
+#endif
 #endif
 }
 
@@ -1049,6 +1051,7 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     interface->bss_transition_token = 0;
 #endif
 
+#if !defined(PLATFORM_LINUX)
     // connected_building_enabled
     if (is_wifi_hal_vap_hotspot_from_interfacename(conf->iface)) {
         conf->connected_building_avp = vap->u.bss_info.connected_building_enabled;
@@ -1062,7 +1065,7 @@ int update_hostap_bss(wifi_interface_info_t *interface)
         wifi_hal_dbg_print(" %s:%d:vlan_id is %d  \n", __func__, __LINE__,vlan_id);
         conf->ap_vlan = vlan_id;
     }
-
+#endif
 
 #if HOSTAPD_VERSION >= 210 
     int preassoc_min_mcs = convert_string_mcs_to_int(vap->u.bss_info.preassoc.minimum_advertised_mcs);
@@ -1104,11 +1107,13 @@ int update_hostap_bss(wifi_interface_info_t *interface)
         wifi_hal_dbg_print("gafDisable %d,p2pDisable %d l2tfi %d\n",vap->u.bss_info.interworking.passpoint.gafDisable,vap->u.bss_info.interworking.passpoint.p2pDisable,vap->u.bss_info.interworking.passpoint.l2tif);
         wifi_hal_dbg_print("%s:%d, Passpoint enabled hence add roaming consortium IE \n", __func__, __LINE__);
 
+#if !defined(PLATFORM_LINUX)
         conf->hs20 = 1;
         conf->hs20_release = 1;
+        conf->disable_dgaf = vap->u.bss_info.interworking.passpoint.gafDisable;
+#endif
         conf->roaming_consortium_count = 0;
         conf->roaming_consortium = NULL;
-        conf->disable_dgaf = vap->u.bss_info.interworking.passpoint.gafDisable;
         const wifi_roamingConsortiumElement_t *rc_p = &(vap->u.bss_info.interworking.roamingConsortium);
         unsigned char rc_cnt = rc_p->wifiRoamingConsortiumCount;
         wifi_hal_dbg_print("roaming consoritum count = %d\n",rc_cnt);
@@ -1134,9 +1139,11 @@ int update_hostap_bss(wifi_interface_info_t *interface)
         wifi_hal_dbg_print("%s:%d,Passpoint is disabled roaming consoritum and HS beacons are reset:\n", __func__, __LINE__);
         conf->roaming_consortium_count = 0;
         conf->roaming_consortium = NULL;
+#if !defined(PLATFORM_LINUX)
         conf->hs20 = 0;
         conf->hs20_release = 0;
         conf->disable_dgaf = 0;
+#endif
     }
 
 #if defined(CONFIG_MBO)
@@ -1384,6 +1391,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
 #endif
     mode = iface->current_mode;
 
+#if !defined(PLATFORM_LINUX)
     if ((strlen (vap->u.bss_info.preassoc.supported_data_transmit_rates) > 0) && strcmp(vap->u.bss_info.preassoc.supported_data_transmit_rates, "disabled")) {
         if(iface->current_cac_rates) {
             os_free(iface->current_cac_rates);
@@ -1405,6 +1413,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     else {
         iface->current_rates = radio->rate_data[band];
     }
+#endif
     wifi_hal_info_print("%s:%d: Interface: %s band: %d mode:%p (%d) has %d rates\n", __func__,
         __LINE__, interface->name, band, mode, mode->mode, mode->num_rates);
 
@@ -1441,6 +1450,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
             continue;
 */
 
+#if !defined(PLATFORM_LINUX)
         if (preassoc_supp_rates) {
               if (!hostapd_rate_found(preassoc_supp_rates,
                       mode->rates[i])) {
@@ -1453,6 +1463,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
             rate = &iface->current_rates[iface->num_rates];
             rate->rate = mode->rates[i];
         }
+#endif /* !defined(PLATFORM_LINUX) */
         if (preassoc_basic_rates) { 
             if (hostapd_rate_found(preassoc_basic_rates, rate->rate)) {
             rate->flags |= HOSTAPD_RATE_BASIC;

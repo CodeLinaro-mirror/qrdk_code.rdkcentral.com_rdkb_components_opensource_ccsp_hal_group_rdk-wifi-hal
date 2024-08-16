@@ -44,6 +44,7 @@ wifi_interface_name_idex_map_t *interface_index_map = NULL;
 #else
 wifi_interface_name_idex_map_t interface_index_map[] = {
 #ifdef RASPBERRY_PI_PORT
+#if !defined(PLATFORM_LINUX)
     {0, 0,  "wlan0",     "brlan0",    0,    0,     "private_ssid_2g"},
     {1, 1,  "wlan1",     "brlan0",    0,    1,      "private_ssid_5g"},
     {0, 0,  "wlan2",     "brlan1",    0,    2,      "iot_ssid_2g"},
@@ -60,6 +61,9 @@ wifi_interface_name_idex_map_t interface_index_map[] = {
     {1, 1,  "wlan13",    "brlan3",    0,    13,     "mesh_backhaul_5g"},
     {0, 0,  "wlan14",    "brlan2",    0,    14,     "mesh_sta_2g"},
     {1, 1,  "wlan15",    "brlan2",    0,    15,     "mesh_sta_5g"},
+#else
+    {0, 0,  "wlan0",     "brlan0",    0,    0,     "private_ssid_5g"},
+#endif
 #endif
 
 #ifdef TCXB7_PORT // for Broadcom based platforms
@@ -333,8 +337,12 @@ static radio_interface_mapping_t l_radio_interface_map[] = {
 #endif
 
 #ifdef RASPBERRY_PI_PORT
+#if !defined(PLATFORM_LINUX)
     { 0, 0, "radio1", "wlan0"},
     { 1, 1, "radio2", "wlan1"},
+#else
+    { 0, 0, "radio1", "wlan0"},
+#endif
 #endif
 };
 #endif
@@ -1378,6 +1386,7 @@ wifi_interface_info_t *wifi_hal_get_vap_interface_by_type(wifi_radio_info_t *rad
     return NULL;
 }
 
+#if !defined(PLATFORM_LINUX)
 int getIpStringFromAdrress (char * ipString, ip_addr_t * ip)
 {
     if (ip->family == wifi_ip_family_ipv4) {
@@ -1394,7 +1403,7 @@ int getIpStringFromAdrress (char * ipString, ip_addr_t * ip)
 
     return 1;
 }
-
+#endif
 
 int set_interface_properties(unsigned int phy_index, wifi_interface_info_t *interface)
 {

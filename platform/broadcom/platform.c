@@ -2403,11 +2403,6 @@ exit:
     return ret;
 }
 
-typedef struct {
-    wifi_channelStats_t *arr;
-    int arr_size;
-} channel_stats_arr_t;
-
 static int get_channel_stats_handler(struct nl_msg *msg, void *arg)
 {
     int i, rem;

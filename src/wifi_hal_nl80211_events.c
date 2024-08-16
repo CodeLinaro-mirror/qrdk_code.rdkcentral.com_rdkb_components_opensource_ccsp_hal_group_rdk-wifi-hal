@@ -298,9 +298,11 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
             pthread_mutex_lock(&g_wifi_hal.hapd_lock);
             station = ap_get_sta(&interface->u.ap.hapd, sta);
             if (station) {
+#if !defined(PLATFORM_LINUX)
                 if (station->disconnect_reason_code == WLAN_RADIUS_GREYLIST_REJECT) {
                     reason = station->disconnect_reason_code;
                 }
+#endif
                 ap_free_sta(&interface->u.ap.hapd, station);
             }
             pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
@@ -340,10 +342,12 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
             pthread_mutex_lock(&g_wifi_hal.hapd_lock);
             station = ap_get_sta(&interface->u.ap.hapd, sta);
             if (station) {
+#if !defined(PLATFORM_LINUX)
                 if (station->disconnect_reason_code == WLAN_RADIUS_GREYLIST_REJECT) {
                     reason = station->disconnect_reason_code;
                     wifi_hal_info_print("reason from disconnect reason code is %d\n",reason);
                 }
+#endif
                 ap_free_sta(&interface->u.ap.hapd, station);
             }
             pthread_mutex_unlock(&g_wifi_hal.hapd_lock);

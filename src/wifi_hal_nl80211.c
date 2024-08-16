@@ -47,7 +47,6 @@
 #include "ap/sta_info.h"
 #include "ap/dfs.h"
 #include <sys/wait.h>
-#include <linux/if_ether.h>
 #include <netinet/ether.h>
 #include <linux/filter.h>
 #include <fcntl.h>
@@ -65,6 +64,7 @@
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
 #include <rdk_nl80211_hal.h>
 #endif
+
 
 #define OVS_MODULE "/sys/module/openvswitch"
 #define ONEWIFI_TESTSUITE_TMPFILE "/tmp/onewifi_testsuite_configured"
@@ -970,9 +970,11 @@ int process_frame_mgmt(wifi_interface_info_t *interface, struct ieee80211_mgmt *
         station = ap_get_sta(&interface->u.ap.hapd, sta);
         if (station) {
             wifi_hal_dbg_print("station disassocreason in disassoc frame is %d\n", station->disconnect_reason_code);
+#if !defined(PLATFORM_LINUX)
             if (station->disconnect_reason_code == WLAN_RADIUS_GREYLIST_REJECT) {
                 reason = station->disconnect_reason_code;
             }
+#endif
             ap_free_sta(&interface->u.ap.hapd, station);
         }
         pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
@@ -1017,9 +1019,11 @@ int process_frame_mgmt(wifi_interface_info_t *interface, struct ieee80211_mgmt *
         station = ap_get_sta(&interface->u.ap.hapd, sta);
         if (station) {
             wifi_hal_dbg_print("station deauthreason in deauth frame is %d\n", station->disconnect_reason_code);
+#if !defined(PLATFORM_LINUX)
             if (station->disconnect_reason_code == WLAN_RADIUS_GREYLIST_REJECT) {
                 reason = station->disconnect_reason_code;
             }
+#endif
             ap_free_sta(&interface->u.ap.hapd, station);
         }
         pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
@@ -1906,7 +1910,7 @@ static void nl_destroy_handles(struct nl_handle **handle)
     *handle = NULL;
 }
 
-void nl80211_handle_destroy(struct nl_handle *handle)
+static void handle_destroy(struct nl_handle *handle)
 {
     uint32_t port = nl_socket_get_local_port((const struct nl_sock *)handle);
 
@@ -1943,7 +1947,7 @@ struct nl_handle *nl_create_handle(struct nl_cb *cb, const char *dbg)
 
     if (genl_connect((struct nl_sock *)handle)) {
         wifi_hal_error_print("%s:%d: Failed to connect to generic netlink (%s)\n", __func__, __LINE__, dbg);
-        nl80211_handle_destroy(handle);
+        handle_destroy(handle);
         return NULL;
     }
 
@@ -5110,7 +5114,9 @@ void wifi_hal_nl80211_wps_cancel(unsigned int ap_index)
     }
 
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+#if !defined(PLATFORM_LINUX)
     wpa_supplicant_event(&interface->u.ap.hapd, EVENT_WPS_CANCEL, &event);
+#endif /* !defined(PLATFORM_LINUX) */
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 }
 
@@ -9074,6 +9080,7 @@ int wifi_send_response_failure(int ap_index, const u8 *mac, int frame_type, int 
 
     switch(frame_type) {
         case WLAN_FC_STYPE_ASSOC_RESP:
+#if !defined(PLATFORM_LINUX)
 #ifdef HOSTAPD_2_11 //2.11
                 /* setting allow_mld_addr_trans to false */
                 send_assoc_resp(hapd, NULL, mac, status_code, 0, NULL, 0, rssi, 1, false);
@@ -9082,8 +9089,10 @@ int wifi_send_response_failure(int ap_index, const u8 *mac, int frame_type, int 
 #else
                 send_assoc_resp(hapd, NULL, mac, status_code, 0, NULL, 0, rssi);
 #endif
+#endif
             break;
         case WLAN_FC_STYPE_REASSOC_RESP:
+#if !defined(PLATFORM_LINUX)
 #ifdef HOSTAPD_2_11 //2.11
                 /* setting allow_mld_addr_trans to false */
                 send_assoc_resp(hapd, NULL, mac, status_code, 1, NULL, 0, rssi, 1, false);
@@ -9091,6 +9100,7 @@ int wifi_send_response_failure(int ap_index, const u8 *mac, int frame_type, int 
                 send_assoc_resp(hapd, NULL, mac, status_code, 1, NULL, 0, rssi, 1);
 #else
                 send_assoc_resp(hapd, NULL, mac, status_code, 1, NULL, 0, rssi);
+#endif
 #endif
             break;
         default:
@@ -13130,6 +13140,7 @@ int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int 
     return RETURN_OK;
 }
 
+#if !defined(PLATFORM_LINUX)
 int wifi_drv_get_aid(void *priv, u16 *aid, const u8 *addr)
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
@@ -13153,6 +13164,7 @@ int wifi_drv_free_aid(void *priv, u16 *aid)
         return 0;
     }
 }
+#endif
 
 #ifdef CONFIG_VENDOR_COMMANDS
 int wifi_drv_sync_done(void* priv)
@@ -13581,8 +13593,11 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .update_connect_params = wifi_drv_update_connection_params,
     .send_external_auth_status = wifi_drv_send_external_auth_status,
     .set_4addr_mode = wifi_drv_set_4addr_mode,
+#if !defined(PLATFORM_LINUX)
     .get_aid = wifi_drv_get_aid,
     .free_aid = wifi_drv_free_aid,
+#endif
+
 #ifdef CONFIG_VENDOR_COMMANDS
 #ifdef CONFIG_USE_HOSTAP_BTM_PATCH
     /* RRM/BTM support*/
@@ -13591,8 +13606,10 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .get_sta_measurements = wifi_drv_get_sta_measurements,
 #endif // CONFIG_USE_HOSTAP_BTM_PATCH
 #endif // CONFIG_VENDOR_COMMANDS
+#if !defined(PLATFORM_LINUX)
     .radius_eap_failure = wifi_drv_send_radius_eap_failure,
     .radius_fallback_failover = wifi_drv_send_radius_fallback_and_failover,
+#endif // CONFIG_VENDOR_COMMANDS
 #ifdef CMXB7_PORT
     .set_chan_dfs_state = nl80211_set_channel_dfs_state,
 #endif

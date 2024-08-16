@@ -558,7 +558,7 @@ typedef struct {
     pthread_mutex_t hapd_lock;
 } wifi_hal_priv_t;
 
-wifi_hal_priv_t g_wifi_hal;
+extern wifi_hal_priv_t g_wifi_hal;
 
 typedef int    (* platform_pre_init_t)();
 #if HAL_IPC
@@ -590,6 +590,10 @@ typedef int    (* platform_get_radio_phytemperature_t)(wifi_radio_index_t index,
 typedef int    (* platform_set_dfs_t)(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 typedef int    (* platform_get_radio_caps_t)(wifi_radio_index_t index);
 
+typedef struct {
+    wifi_channelStats_t *arr;
+    int arr_size;
+}channel_stats_arr_t;
 struct ieee80211_he_cap_elem {
     u8 mac_cap_info[6];
     u8 phy_cap_info[11];
