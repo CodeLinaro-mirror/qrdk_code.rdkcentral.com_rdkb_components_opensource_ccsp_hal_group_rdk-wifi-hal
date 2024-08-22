@@ -1931,6 +1931,8 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
         [RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES] = {.type = NLA_U64 },
         [RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES] = { .type = NLA_U64 },
         [RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS] = {. type = NLA_U64 },
+        [RDK_VENDOR_ATTR_STA_INFO_MLD_MAC] = {.type = NLA_BINARY, .minlen = ETHER_ADDR_LEN},
+        [RDK_VENDOR_ATTR_STA_INFO_MLD_ENAB] = {.type = NLA_U8},
     };
     wifi_associated_dev3_t *stats = arg;
 
@@ -2025,6 +2027,19 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
     stats->cli_TxFrames = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES]);
     stats->cli_RxRetries = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES]);
     stats->cli_RxErrors = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS]);
+
+    if(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_MLD_ENAB]) {
+        stats->cli_MLDEnable = nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_MLD_ENAB]);
+    } else {
+        stats->cli_MLDEnable = 0;
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_MLD_MAC]) {
+        memcpy(stats->cli_MLDAddr, nla_data(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_MLD_MAC]),
+               nla_len(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_MLD_MAC]));
+    } else {
+        memset(stats->cli_MLDAddr, 0, sizeof(stats->cli_MLDAddr));
+    }
 
     wifi_hal_dbg_print("%s:%d cli_DataFramesSentAck: %lu cli_DataFramesSentNoAck: %lu cli_PacketsSent: %lu cli_BytesSent: %lu\n", __func__, __LINE__, 
             stats->cli_DataFramesSentAck, stats->cli_DataFramesSentNoAck,
