@@ -1041,6 +1041,8 @@ extern int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_
 void platform_set_eht(wifi_radio_index_t index, bool enable);
 void platform_switch_channel(wifi_interface_info_t *interface, struct csa_settings *settings);
 void platform_config_eht_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
+bool platform_is_bss_up(char* ifname);
+void platform_bss_enable(char* ifname, bool enable);
 #endif
 
 

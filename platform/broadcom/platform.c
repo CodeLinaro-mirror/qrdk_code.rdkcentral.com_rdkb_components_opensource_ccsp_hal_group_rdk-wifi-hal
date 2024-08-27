@@ -49,8 +49,6 @@ static void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operation
 static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec);
 static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec);
 static void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
-static bool platform_is_bss_up(char* ifname);
-static void platform_bss_enable(char* ifname, bool enable);
 #endif
 
 #define BUFFER_LENGTH_WIFIDB 256
@@ -2818,7 +2816,7 @@ void platform_config_eht_chanspec(wifi_radio_index_t index, wifi_radio_operation
     }
 }
 
-static bool platform_is_bss_up(char* ifname)
+bool platform_is_bss_up(char* ifname)
 {
     FILE *fp;
     char bss_state[16]={'\0'};
@@ -2831,7 +2829,7 @@ static bool platform_is_bss_up(char* ifname)
     return !strncmp(bss_state, "up", 2) ? true : false;
 }
 
-static void platform_bss_enable(char* ifname, bool enable)
+void platform_bss_enable(char* ifname, bool enable)
 {
     bool bss_enabled = platform_is_bss_up(ifname);
 

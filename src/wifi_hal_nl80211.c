@@ -6032,6 +6032,7 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
 
 #if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
     if ((radio->oper_param.channelWidth == WIFI_CHANNELBANDWIDTH_320MHZ) && (radio->oper_param.variant & WIFI_80211_VARIANT_BE)) {
+        platform_config_eht_chanspec(radio->rdk_radio_index, &radio->oper_param);
         goto Exit;
     } else {
         platform_set_eht(radio->rdk_radio_index, (radio->oper_param.variant & WIFI_80211_VARIANT_BE) ? true : false);
@@ -6107,16 +6108,18 @@ Exit:
 
                 interface->beacon_set = 0;
                 start_bss(interface);
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+                if (radio->oper_param.variant & WIFI_80211_VARIANT_BE) {
+                    if (platform_is_bss_up(interface->name) == false) {
+                        wifi_hal_error_print("%s:%d - %s BSS is down. Bringing it up.\n", __func__, __LINE__, interface->name);
+                        platform_bss_enable(interface->name, true);
+                    }
+                }               
+#endif
             }
             interface = hash_map_get_next(radio->interface_map, interface);
         }
     }
-
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
-    if ((radio->oper_param.channelWidth == WIFI_CHANNELBANDWIDTH_320MHZ) && (radio->oper_param.variant & WIFI_80211_VARIANT_BE)) {
-        platform_config_eht_chanspec(radio->rdk_radio_index, &radio->oper_param);
-    }
-#endif
 
     wifi_hal_info_print("%s:%d: Updating dev:%d successful\n",
             __func__, __LINE__, radio->index);
