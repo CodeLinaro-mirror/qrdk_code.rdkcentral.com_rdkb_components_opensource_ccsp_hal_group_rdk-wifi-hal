@@ -908,7 +908,7 @@ int get_security_mode_int_from_str(char *security_mode_str,char *mfp_str,wifi_se
 int get_security_encryption_mode_str_from_int(wifi_encryption_method_t encryption_mode, unsigned int vap_index, char *encryption_mode_str);
 int get_security_mode_support_radius(int mode);
 void wps_enum_to_string(unsigned int methods, char *str, int len);
-int get_radio_variant_str_from_int(unsigned char variant, char *variant_str);
+int get_radio_variant_str_from_int(unsigned int variant, char *variant_str);
 int get_rdk_radio_index(unsigned int phy_index);
 int get_interface_name_from_radio_index(uint8_t radio_index, char *interface_name);
 int get_sec_channel_offset(wifi_radio_info_t *radio, int freq);

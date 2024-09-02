@@ -1500,7 +1500,7 @@ BOOL get_ie_by_eid(unsigned int eid, unsigned char *buff, unsigned int buff_len,
     return false;
 }
 
-int get_radio_variant_str_from_int(unsigned char variant, char *variant_str)
+int get_radio_variant_str_from_int(unsigned int variant, char *variant_str)
 {
     unsigned char index = 0;
     char temp_variant_str[24];
