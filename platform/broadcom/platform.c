@@ -2007,62 +2007,144 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
         return NL_SKIP;
     }
 
-    for (i = 0; i <= RDK_VENDOR_ATTR_STA_INFO_MAX; i++) {
-        if (sta_info_policy[i].type != 0 && tb_sta_info[i] == NULL) {
-            wifi_hal_error_print("%s:%d sta info attribute %d is missing\n", __func__, __LINE__, i);
-            return NL_SKIP;
-        }
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS]) {
+        sta_flags = nla_data(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS]);
+        stats->cli_AuthenticationState = sta_flags->mask & (1 << NL80211_STA_FLAG_AUTHORIZED) &&
+            sta_flags->set & (1 << NL80211_STA_FLAG_AUTHORIZED);
     }
 
-    sta_flags = nla_data(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_STA_FLAGS]);
-    stats->cli_AuthenticationState = sta_flags->mask & (1 << NL80211_STA_FLAG_AUTHORIZED) &&
-        sta_flags->set & (1 << NL80211_STA_FLAG_AUTHORIZED);
-    stats->cli_LastDataUplinkRate =
-        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST]);
-    stats->cli_LastDataDownlinkRate =
-        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_BITRATE_LAST]);
-    stats->cli_RSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_AVG]);
-    stats->cli_SignalStrength = stats->cli_RSSI;
-    stats->cli_MinRSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MIN]);
-    stats->cli_MaxRSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MAX]);
-    stats->cli_Retransmissions =
-        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES_PERCENT]);
-    stats->cli_Active = nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_ACTIVE]);
-    standard_to_str(nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_OPER_STANDARD]),
-        stats->cli_OperatingStandard, sizeof(stats->cli_OperatingStandard));
-    bw_to_str(nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_OPER_CHANNEL_BW]),
-        stats->cli_OperatingChannelBandwidth, sizeof(stats->cli_OperatingChannelBandwidth));
-    stats->cli_SNR = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SNR]);
-    stats->cli_DataFramesSentAck =
-        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_ACK]);
-    stats->cli_DataFramesSentNoAck =
-        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_NO_ACK]);
-    stats->cli_BytesSent = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_BYTES64]);
-    stats->cli_BytesReceived = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_BYTES64]);
-    stats->cli_AuthenticationFailures =
-        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_AUTH_FAILS]);
-    stats->cli_Associations = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_ASSOC_NUM]);
-    stats->cli_PacketsSent = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS64]);
-    stats->cli_PacketsReceived =
-        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_PACKETS64]);
-    stats->cli_ErrorsSent =
-        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_ERRORS]);
-    stats->cli_RetransCount =
-        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRANSMIT]);
-    stats->cli_FailedRetransCount =
-        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FAILED_RETRIES]);
-    stats->cli_RetryCount = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES]);
-    stats->cli_MultipleRetryCount =
-        nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_MULT_RETRIES]);
-    stats->cli_MaxDownlinkRate =
-        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RATE_MAX]);
-    stats->cli_MaxUplinkRate =
-        nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RATE_MAX]);
-    stats->cli_activeNumSpatialStreams =
-        nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SPATIAL_STREAM_NUM]);
-    stats->cli_TxFrames = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES]);
-    stats->cli_RxRetries = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES]);
-    stats->cli_RxErrors = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS]);
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST]) {
+        stats->cli_LastDataUplinkRate =
+            nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_BITRATE_LAST]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_BITRATE_LAST]) {
+        stats->cli_LastDataDownlinkRate =
+            nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_BITRATE_LAST]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_AVG]) {
+        stats->cli_RSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_AVG]);
+        stats->cli_SignalStrength = stats->cli_RSSI;
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MIN]) {
+        stats->cli_MinRSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MIN]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MAX]) {
+        stats->cli_MaxRSSI = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SIGNAL_MAX]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES_PERCENT]) {
+        stats->cli_Retransmissions =
+            nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES_PERCENT]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_ACTIVE]) {
+        stats->cli_Active = nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_ACTIVE]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_OPER_STANDARD]) {
+        standard_to_str(nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_OPER_STANDARD]),
+            stats->cli_OperatingStandard, sizeof(stats->cli_OperatingStandard));
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_OPER_CHANNEL_BW]) {
+        bw_to_str(nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_OPER_CHANNEL_BW]),
+            stats->cli_OperatingChannelBandwidth, sizeof(stats->cli_OperatingChannelBandwidth));
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SNR]) {
+        stats->cli_SNR = nla_get_s32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SNR]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_ACK]) {
+        stats->cli_DataFramesSentAck =
+            nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_ACK]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_NO_ACK]) {
+        stats->cli_DataFramesSentNoAck =
+            nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS_NO_ACK]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_BYTES64]) {
+        stats->cli_BytesSent = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_BYTES64]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_BYTES64]) {
+        stats->cli_BytesReceived = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_BYTES64]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_AUTH_FAILS]) {
+        stats->cli_AuthenticationFailures =
+            nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_AUTH_FAILS]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_ASSOC_NUM]) {
+        stats->cli_Associations = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_ASSOC_NUM]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS64]) {
+        stats->cli_PacketsSent = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_PACKETS64]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_PACKETS64]) {
+        stats->cli_PacketsReceived =
+            nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_PACKETS64]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_ERRORS]) {
+        stats->cli_ErrorsSent =
+            nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_ERRORS]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRANSMIT]) {
+        stats->cli_RetransCount =
+            nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRANSMIT]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FAILED_RETRIES]) {
+        stats->cli_FailedRetransCount =
+            nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FAILED_RETRIES]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES]) {
+        stats->cli_RetryCount = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RETRIES]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_MULT_RETRIES]) {
+        stats->cli_MultipleRetryCount =
+            nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_MULT_RETRIES]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RATE_MAX]) {
+        stats->cli_MaxDownlinkRate =
+            nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_RATE_MAX]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RATE_MAX]) {
+        stats->cli_MaxUplinkRate =
+            nla_get_u32(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RATE_MAX]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SPATIAL_STREAM_NUM]) {
+        stats->cli_activeNumSpatialStreams =
+            nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_SPATIAL_STREAM_NUM]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES]) {
+        stats->cli_TxFrames = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_TX_FRAMES]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES]) {
+        stats->cli_RxRetries = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_RETRIES]);
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS]) {
+        stats->cli_RxErrors = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS]);
+    }
 
     if(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_MLD_ENAB]) {
         stats->cli_MLDEnable = nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_MLD_ENAB]);
