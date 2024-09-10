@@ -49,6 +49,8 @@ static void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operation
 static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec);
 static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec);
 static void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
+static enum nl80211_chan_width bandwidth_str_to_nl80211_width(char *bandwidth);
+static enum nl80211_chan_width platform_get_chanspec_bandwidth(char *chanspec);
 #endif
 
 #define BUFFER_LENGTH_WIFIDB 256
@@ -2672,6 +2674,20 @@ static bool platform_is_eht_enabled(wifi_radio_index_t index)
     return (eht[0] == '1') ? true : false;
 }
 
+static void platform_get_current_chanspec(char *ifname, char *cur_chanspec, size_t size)
+{
+     FILE *fp = NULL;
+
+    fp = (FILE *)v_secure_popen("r", "wl -i %s chanspec", ifname);
+    if (fp) {
+        fgets(cur_chanspec, size, fp);
+        cur_chanspec[strlen(cur_chanspec)-1] = '\0';
+        v_secure_pclose(fp);
+    } else {
+        cur_chanspec[0] = '\0';
+    }
+}
+
 static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec)
 {
     char cur_chanspec[32] = {'\0'};
@@ -2705,6 +2721,65 @@ static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec
     }
 }
 
+static enum nl80211_chan_width bandwidth_str_to_nl80211_width(char *bandwidth)
+{
+    enum nl80211_chan_width width;
+
+    if (!strncmp(bandwidth, "40", 2)) {
+        width = NL80211_CHAN_WIDTH_40;
+    } else if (!strncmp(bandwidth, "80", 2)) {
+        width = NL80211_CHAN_WIDTH_80;
+    } else if (!strncmp(bandwidth, "160", 3)) {
+        width = NL80211_CHAN_WIDTH_160;
+    } else if (!strncmp(bandwidth, "320", 3)) {
+        width = NL80211_CHAN_WIDTH_320;
+    } else if (strchr(bandwidth, 'l') || strchr(bandwidth, 'u')) {
+        width = NL80211_CHAN_WIDTH_40;
+    } else {
+        width = NL80211_CHAN_WIDTH_20;
+    }
+
+    return width;
+}
+
+static enum nl80211_chan_width platform_get_chanspec_bandwidth(char *chanspec)
+{
+    char *bw = NULL;
+    char spec[32];
+    char *str;
+    char *space;
+    enum nl80211_chan_width width;
+
+    str = strncpy(spec, chanspec, sizeof(spec));
+    space = strrchr(str, ' ');
+    if (space) *space = '\0';
+    bw = strchr(str, '/');
+    if (!strncmp(str, "6g", 2)) {
+        if (bw == NULL) {
+            width = NL80211_CHAN_WIDTH_20;
+        } else {
+            width = bandwidth_str_to_nl80211_width(++bw);
+        }
+    } else if (bw) {
+        width = bandwidth_str_to_nl80211_width(++bw);
+    } else {
+        width = bandwidth_str_to_nl80211_width(str);
+    }
+
+    return width;
+}
+
+enum nl80211_chan_width platform_get_bandwidth(wifi_interface_info_t *interface)
+{
+    char chanspec[32];
+    int width;
+
+    platform_get_current_chanspec(interface->name, chanspec, sizeof(chanspec));
+    width = platform_get_chanspec_bandwidth(chanspec);
+    wifi_hal_dbg_print("%s - Interface=%s chanspec=%s width=%d\n", __func__, interface->name, chanspec, width);
+    return width;
+}
+
 void platform_switch_channel(wifi_interface_info_t *interface, struct csa_settings *settings)
 {
     char chanspec[32] = {'\0'};
@@ -2714,11 +2789,6 @@ void platform_switch_channel(wifi_interface_info_t *interface, struct csa_settin
     platform_csa_to_chanspec(settings, chanspec);
     wifi_hal_dbg_print("%s - csa settings: wl -i %s csa %d %d %s\n", __func__, interface->name, settings->block_tx, settings->cs_count, chanspec);
     v_secure_system("wl -i %s csa %d %d %s", interface->name, settings->block_tx, settings->cs_count, chanspec);
-    if (platform_is_same_chanspec(interface->vap_info.radio_index, chanspec) == true) {
-        wifi_hal_dbg_print("%s - interface %s chanspec %s update successful\n", __func__, interface->name, chanspec);
-    } else {
-        wifi_hal_dbg_print("%s - interface %s chanspec %s update failed\n", __func__, interface->name, chanspec);
-    }
 }
 
 void platform_set_eht(wifi_radio_index_t index, bool enable)

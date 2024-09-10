@@ -6727,11 +6727,19 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
             {
                 ieee80211_freq_to_chan(nla_get_u32(tb[NL80211_ATTR_WIPHY_FREQ]), &channel);
             }
-
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+           radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+            if (radio && radio->oper_param.band == WIFI_FREQUENCY_6_BAND){
+                bw = platform_get_bandwidth(interface);
+            } else {
+#endif
             if (tb[NL80211_ATTR_CHANNEL_WIDTH])
             {
                 bw = nla_get_u32(tb[NL80211_ATTR_CHANNEL_WIDTH]);
             }
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+            }
+#endif
         }
     }
     switch (bw) {
@@ -8377,7 +8385,7 @@ int wifi_drv_switch_channel(void *priv, struct csa_settings *settings)
     nla_nest_end(msg, beacon_csa);
 
 #if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
-    if (settings->freq_params.bandwidth == 320) {
+    if (settings->freq_params.eht_enabled && (settings->freq_params.freq >= MIN_FREQ_MHZ_6G) && (settings->freq_params.freq <= MAX_FREQ_MHZ_6G)) {
         platform_switch_channel(interface, settings);
         ret = 0;
     } else

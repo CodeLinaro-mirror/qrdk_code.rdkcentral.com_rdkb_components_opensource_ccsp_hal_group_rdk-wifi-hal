@@ -547,6 +547,7 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
     int l_channel_width, op_class;
     enum nl80211_radar_event event_type = 0;
     u8 seg0_idx = 0, seg1_idx = 0;
+    wifi_radio_info_t *radio;
 
     wifi_hal_dbg_print("%s:%d: wifi_chan_event_type: %d interface: %s\n", __func__, __LINE__,
         wifi_chan_event_type, interface->name);
@@ -569,9 +570,18 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
         ch_type = nla_get_u32(tb[NL80211_ATTR_WIPHY_CHANNEL_TYPE]);
     }
 
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+    if (radio && radio->oper_param.band == WIFI_FREQUENCY_6_BAND) { 
+        bw = platform_get_bandwidth(interface);
+    } else {
+#endif
     if(tb[NL80211_ATTR_CHANNEL_WIDTH]) {
         bw = nla_get_u32(tb[NL80211_ATTR_CHANNEL_WIDTH]);
     }
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+    }
+#endif
 
     if(tb[NL80211_ATTR_CENTER_FREQ1]) {
         cf1 = nla_get_u32(tb[NL80211_ATTR_CENTER_FREQ1]);
@@ -589,8 +599,6 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
     wifi_device_callbacks_t *callbacks;
     callbacks = get_hal_device_callbacks();
 
-
-    wifi_radio_info_t *radio;
     radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
     if (radio == NULL) {
         wifi_hal_error_print("%s:%d: could not find radio index:%d\n", __func__, __LINE__, interface->vap_info.radio_index);
