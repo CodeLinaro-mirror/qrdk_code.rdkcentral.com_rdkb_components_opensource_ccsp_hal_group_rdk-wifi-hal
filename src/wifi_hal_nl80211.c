@@ -6180,6 +6180,142 @@ int nl80211_disconnect_sta(wifi_interface_info_t *interface)
 }
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
+int wifi_hal_emu_set_radio_diag_stats(unsigned int radio_index, bool emu_state,
+    wifi_radioTrafficStats2_t *radio_diag_stat, unsigned int count, unsigned int phy_index,
+    unsigned int interface_index)
+{
+    struct nl_msg *msg;
+    struct nlattr *nlattr_vendor = NULL, *nlattr_radio_info = NULL;
+    wifi_interface_info_t *interface;
+
+    wifi_hal_dbg_print("%s:%d: value of radio index %d emu_enable %d and count is %d\n", __func__,
+        __LINE__, radio_index, emu_state, count);
+    interface = malloc(sizeof(wifi_interface_info_t));
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to allocate memory for interface\n", __func__,
+            __LINE__);
+        return -1;
+    }
+    memset(interface, 0, sizeof(wifi_interface_info_t));
+    interface->index = interface_index;
+    interface->phy_index = phy_index;
+    // Create the vendor-specific command message
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST,
+        RDK_VENDOR_NL80211_SUBCMD_SET_RADIO_INFO);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to create NL command\n", __func__, __LINE__);
+        free(interface);
+        return -1;
+    }
+
+    /*
+     * message format
+     *
+     * NL80211_ATTR_VENDOR_DATA
+     *  RDK_VENDOR_ATTR_EMU_ENABLE
+     *  RDK_VENDOR_ATTR_RADIO_INDEX
+     *  RDK_VENDOR_ATTR_RADIO_INFO
+     *
+     */
+
+    nlattr_vendor = nla_nest_start(msg, NL80211_ATTR_VENDOR_DATA);
+    if (nla_put_u32(msg, RDK_VENDOR_ATTR_EMU_ENABLE, emu_state) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set emu enable\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        free(interface);
+        return -1;
+    }
+
+    if (nla_put_u32(msg, RDK_VENDOR_ATTR_RADIO_INDEX, radio_index) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to set radio index\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        free(interface);
+        return -1;
+    }
+
+    if (emu_state) {
+        ULLONG radio_bytessent, radio_bytes_received, radio_packetssent, radio_packetsreceived,
+            radio_errorsent, radio_errorsreceived, radio_discardpacketssent,
+            radio_discardpacketsreceived, plcperrorcount, fcserrorcount, invalidmac_count,
+            radio_packetsotherreceived, radio_channelutilization, statisticsstarttime;
+
+        nlattr_radio_info = nla_nest_start(msg, RDK_VENDOR_ATTR_RADIO_INFO);
+        if (nlattr_radio_info == NULL) {
+            nlmsg_free(msg);
+            free(interface);
+            return -1;
+        }
+
+        radio_bytessent = radio_diag_stat->radio_BytesSent;
+        radio_bytes_received = radio_diag_stat->radio_BytesReceived;
+        radio_packetssent = radio_diag_stat->radio_PacketsSent;
+        radio_packetsreceived = radio_diag_stat->radio_PacketsReceived;
+        radio_errorsent = radio_diag_stat->radio_ErrorsSent;
+        radio_errorsreceived = radio_diag_stat->radio_ErrorsReceived;
+        radio_discardpacketssent = radio_diag_stat->radio_DiscardPacketsSent;
+        radio_discardpacketsreceived = radio_diag_stat->radio_DiscardPacketsReceived;
+        plcperrorcount = radio_diag_stat->radio_PLCPErrorCount;
+        fcserrorcount = radio_diag_stat->radio_FCSErrorCount;
+        invalidmac_count = radio_diag_stat->radio_InvalidMACCount;
+        radio_packetsotherreceived = radio_diag_stat->radio_PacketsOtherReceived;
+        radio_channelutilization = radio_diag_stat->radio_ChannelUtilization;
+        statisticsstarttime = radio_diag_stat->radio_StatisticsStartTime;
+
+        if (nla_put_s32(msg, RDK_VENDOR_ATTR_RADIO_INFO_NOISE_FLOOR,
+                radio_diag_stat->radio_NoiseFloor) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_BYTES_SENT, radio_bytessent) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_BYTES_RECEIVED, radio_bytes_received) < 0 ||
+            nla_put_s32(msg, RDK_VENDOR_ATTR_RADIO_INFO_ACTIVITY_FACTOR,
+                radio_diag_stat->radio_ActivityFactor) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_SENT, radio_packetssent) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_RECEIVED, radio_packetsreceived) <
+                0 ||
+            nla_put_s32(msg, RDK_VENDOR_ATTR_RADIO_INFO_CARRIERSENSE_THRESHOLD,
+                radio_diag_stat->radio_CarrierSenseThreshold_Exceeded) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_ERRORS_SENT, radio_errorsent) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_ERRORS_RECEIVED, radio_errorsreceived) <
+                0 ||
+            nla_put_s32(msg, RDK_VENDOR_ATTR_RADIO_INFO_RETRANSMISSION,
+                radio_diag_stat->radio_RetransmissionMetirc) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_DISCARD_PACKETS_SENT,
+                radio_discardpacketssent) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_DISCARD_PACKETS_RECEIVED,
+                radio_discardpacketsreceived) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_PLCP_ERRORS_COUNT, plcperrorcount) < 0 ||
+            nla_put_s32(msg, RDK_VENDOR_ATTR_RADIO_INFO_MAX_NOISE_FLOOR,
+                radio_diag_stat->radio_MaximumNoiseFloorOnChannel) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_FCS_ERRORS_COUNT, fcserrorcount) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_INVALID_MAC_COUNT, invalidmac_count) < 0 ||
+            nla_put_s32(msg, RDK_VENDOR_ATTR_RADIO_INFO_MIN_NOISE_FLOOR,
+                radio_diag_stat->radio_MinimumNoiseFloorOnChannel) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_OTHER_RECEIVED,
+                radio_packetsotherreceived) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_CHANNEL_UTILIZATION,
+                radio_channelutilization) < 0 ||
+            nla_put_s32(msg, RDK_VENDOR_ATTR_RADIO_INFO_MEDIAN_NOISE_FLOOR,
+                radio_diag_stat->radio_MedianNoiseFloorOnChannel) < 0 ||
+            nla_put_u64(msg, RDK_VENDOR_ATTR_RADIO_INFO_STATS_START_TIME, statisticsstarttime) <
+                0) {
+
+            nlmsg_free(msg);
+            nla_nest_cancel(msg, nlattr_radio_info);
+            free(interface);
+            return -1;
+        }
+        nla_nest_end(msg, nlattr_radio_info);
+    }
+    nla_nest_end(msg, nlattr_vendor);
+
+    if (nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL) != 0) {
+        wifi_hal_error_print("%s:%d: Failed to send NL command for radio index %d\n", __func__,
+            __LINE__, radio_index);
+        free(interface);
+        return -1;
+    }
+    free(interface);
+    return 0;
+}
+
 typedef struct {
     const char *str;
     uint32_t standard;
@@ -6492,10 +6628,7 @@ int wifi_hal_emu_set_radio_channel_stats(unsigned int radio_index, bool emu_stat
     msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST, RDK_VENDOR_NL80211_SUBCMD_SET_SURVEY_EMU);
     if (msg == NULL) {
         wifi_hal_error_print("%s:%d: Failed to create NL command\n", __func__, __LINE__);
-        if (interface != NULL) {
-            free(interface);
-            interface = NULL;
-        }
+        free(interface);
         return -1;
     }
 
@@ -6517,20 +6650,14 @@ int wifi_hal_emu_set_radio_channel_stats(unsigned int radio_index, bool emu_stat
     if (nla_put_u32(msg, RDK_VENDOR_ATTR_EMU_ENABLE, emu_state) < 0) {
         wifi_hal_error_print("%s:%d: Failed to set emu enable\n", __func__, __LINE__);
         nlmsg_free(msg);
-        if (interface != NULL) {
-            free(interface);
-            interface = NULL;
-        }
+        free(interface);
         return -1;
     }
 
     if (nla_put_u32(msg, RDK_VENDOR_ATTR_RADIO_INDEX, radio_index) < 0) {
         wifi_hal_error_print("%s:%d: Failed to set radio index\n", __func__, __LINE__);
         nlmsg_free(msg);
-        if (interface != NULL) {
-            free(interface);
-            interface = NULL;
-        }
+        free(interface);
         return -1;
     }
 
@@ -6538,20 +6665,14 @@ int wifi_hal_emu_set_radio_channel_stats(unsigned int radio_index, bool emu_stat
         if (nla_put_u32(msg, RDK_VENDOR_ATTR_STA_NUM, count) < 0) {
             wifi_hal_error_print("%s:%d: Failed to RDK_VENDOR_ATTR_STA_NUM \n", __func__, __LINE__);
             nlmsg_free(msg);
-            if (interface != NULL) {
-                interface = NULL;
-                free(interface);
-            }
+            free(interface);
             return -1;
         }
 
         nlattr_survey = nla_nest_start(msg, RDK_VENDOR_ATTR_SURVEY_INFO);
         if (!nlattr_survey) {
             nlmsg_free(msg);
-            if (interface != NULL) {
-                free(interface);
-                interface = NULL;
-            }
+            free(interface);
             return -1;
         }
 
@@ -6559,10 +6680,7 @@ int wifi_hal_emu_set_radio_channel_stats(unsigned int radio_index, bool emu_stat
             nlattr_channel = nla_nest_start(msg, i);
             if (!nlattr_channel) {
                 nlmsg_free(msg);
-                if (interface != NULL) {
-                    free(interface);
-                    interface = NULL;
-                }
+                free(interface);
                 return -1;
             }
 
@@ -6588,10 +6706,7 @@ int wifi_hal_emu_set_radio_channel_stats(unsigned int radio_index, bool emu_stat
 
                 nla_nest_cancel(msg, nlattr_channel);
                 nlmsg_free(msg);
-                if (interface != NULL) {
-                    interface = NULL;
-                    free(interface);
-                }
+                free(interface);
                 return -1;
             }
 
@@ -6604,16 +6719,12 @@ int wifi_hal_emu_set_radio_channel_stats(unsigned int radio_index, bool emu_stat
 
     if (nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL) != 0) {
         wifi_hal_error_print("%s:%d: Failed to send NL command for radio index %d\n", __func__, __LINE__, radio_index);
-        if (interface != NULL) {
-            interface = NULL;
-            free(interface);
-        }
+        free(interface);
         return -1;
     }
-    if (interface != NULL) {
-        interface = NULL;
-        free(interface);
-    }
+
+    free(interface);
+
     return 0;
 }
 #endif
