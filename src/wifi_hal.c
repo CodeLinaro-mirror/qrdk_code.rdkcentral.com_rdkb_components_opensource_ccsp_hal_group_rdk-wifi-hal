@@ -919,17 +919,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                 continue;
             }
         }
-#if defined(VNTXER5_PORT)
-        if(vap->vap_mode == wifi_vap_mode_ap && (radio->oper_param.variant & WIFI_80211_VARIANT_BE))
-        {
-            if( platform_recreate_interface(radio, vap, &interface, true) != RETURN_OK)
-            {
-                wifi_hal_error_print("%s:%d: vap index:%d platform_recreate_interface failed\n", __func__,
-                                   __LINE__, vap->vap_index);
-                continue;
-            }
-        }
-#endif
+
         wifi_hal_dbg_print("%s:%d: vap index:%d interface:%s basic_transmit_rates:%s, "
             "oper_transmit_rates:%s, supp_transmit_rates:%s min_adv_mcs:%s "
             "6GOpInfoMinRate:%s\n", __func__, __LINE__, vap->vap_index, interface->name,
@@ -946,7 +936,13 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             set_acl = 1;
         }
 #endif
-
+#if defined(VNTXER5_PORT)
+        if (platform_set_intf_mld_bonding(radio, interface) != RETURN_OK) {
+            wifi_hal_error_print("%s:%d: vap index:%d failed to create bonding\n", __func__, __LINE__,
+                vap->vap_index);
+            continue;
+        }
+#endif
         wifi_hal_info_print("%s:%d: vap index:%d interface:%s mode:%d\n", __func__, __LINE__,
             vap->vap_index, interface->name, vap->vap_mode);
         if (vap->vap_mode == wifi_vap_mode_ap) {

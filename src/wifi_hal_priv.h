@@ -1044,9 +1044,12 @@ extern int platform_get_radio_info(void *priv, struct intel_vendor_radio_info *r
 extern int platform_get_sta_measurements(void *priv, const u8 *sta_addr, struct intel_vendor_sta_info *sta_info);
 #endif
 extern int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
+
 #if defined(VNTXER5_PORT)
-int platform_recreate_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
-                                      wifi_interface_info_t **interface, bool create_mld);
+INT platform_create_interface_attributes(struct nl_msg **msg_ptr, wifi_radio_info_t *radio,
+    wifi_vap_info_t *vap);
+INT platform_set_radio_mld_bonding(wifi_radio_info_t *radio);
+INT platform_set_intf_mld_bonding(wifi_radio_info_t *radio, wifi_interface_info_t *interface);
 #endif
 
 #if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)

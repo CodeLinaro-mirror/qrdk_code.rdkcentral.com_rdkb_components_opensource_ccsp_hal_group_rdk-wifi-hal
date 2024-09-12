@@ -6053,7 +6053,9 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
         platform_set_eht(radio->rdk_radio_index, (radio->oper_param.variant & WIFI_80211_VARIANT_BE) ? true : false);
     }
 #endif
-
+#if defined(VNTXER5_PORT)
+    platform_set_radio_mld_bonding(radio);
+#endif
     if ((ret = nl80211_send_and_recv(msg, wiphy_set_info_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_info_print("%s:%d: Error updating dev:%d error: %d (%s)\n",
             __func__, __LINE__, radio->index, ret, strerror(-ret));
@@ -6341,6 +6343,13 @@ int nl80211_create_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap, wif
         nlmsg_free(msg);
         return -1;
     }
+
+#if defined(VNTXER5_PORT)
+    if (platform_create_interface_attributes(&msg, radio, vap) != RETURN_OK) {
+        nlmsg_free(msg);
+        return -1;
+    }
+#endif
 
     if ((ret = nl80211_send_and_recv(msg, interface_info_handler, &g_wifi_hal, NULL, NULL))) {
         wifi_hal_error_print("%s:%d: Error creating %s interface on dev:%d error: %d (%s)\n", __func__, __LINE__,
