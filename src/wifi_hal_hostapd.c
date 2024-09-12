@@ -1021,8 +1021,11 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     conf->radio_measurements[0] |=  (WLAN_RRM_CAPS_BEACON_REPORT_PASSIVE | WLAN_RRM_CAPS_BEACON_REPORT_ACTIVE | WLAN_RRM_CAPS_BEACON_REPORT_TABLE);
     if(vap->u.bss_info.nbrReportActivated) {
         conf->radio_measurements[0] |= WLAN_RRM_CAPS_NEIGHBOR_REPORT;
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(MXL_WIFI)
         conf->radio_measurements[0] |= WLAN_RRM_CAPS_LINK_MEASUREMENT; 
+#endif
+#if defined(MXL_WIFI)
+        conf->radio_measurements[1] |= WLAN_RRM_CAPS_STATISTICS_MEASUREMENT | WLAN_RRM_CAPS_CHANNEL_LOAD;
 #endif
     }
     else {
