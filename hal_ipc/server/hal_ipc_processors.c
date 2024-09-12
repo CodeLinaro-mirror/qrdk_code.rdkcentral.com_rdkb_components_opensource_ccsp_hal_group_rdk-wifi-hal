@@ -193,10 +193,13 @@ int ipc_server_output(struct hal_ipc_processor_desc *desc,
 
             for (int index = 0; index < array_size; index++) {
                 chan_stats_tmp = &input_output_channelStats_array[index];
-                wifi_hal_info_print("%s:%d array_size:%d,index:%d,Channel number :%d busyTx:%llu busyrx:%llu, ch_in_pool:%d ch_noise:%d ch_utilization:%d ch_utilization_total:%llu\n", __func__,
-                        __LINE__, array_size, index, chan_stats_tmp->ch_number, chan_stats_tmp->ch_utilization_busy_tx,
-                        chan_stats_tmp->ch_utilization_busy_rx, chan_stats_tmp->ch_in_pool, chan_stats_tmp->ch_noise,
-                        chan_stats_tmp->ch_utilization, chan_stats_tmp->ch_utilization_total);
+                wifi_hal_dbg_print(
+                    "%s:%d array_size:%d,index:%d,Channel number :%d busyTx:%llu busyrx:%llu, "
+                    "ch_in_pool:%d ch_noise:%d ch_utilization:%d ch_utilization_total:%llu\n",
+                    __func__, __LINE__, array_size, index, chan_stats_tmp->ch_number,
+                    chan_stats_tmp->ch_utilization_busy_tx, chan_stats_tmp->ch_utilization_busy_rx,
+                    chan_stats_tmp->ch_in_pool, chan_stats_tmp->ch_noise,
+                    chan_stats_tmp->ch_utilization, chan_stats_tmp->ch_utilization_total);
             }
 
             // allocate new memory for server's output data
