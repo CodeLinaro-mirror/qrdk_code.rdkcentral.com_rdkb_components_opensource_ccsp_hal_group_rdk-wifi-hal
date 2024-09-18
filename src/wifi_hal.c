@@ -854,7 +854,35 @@ INT wifi_hal_findNetworks(INT ap_index, wifi_channel_t *channel, wifi_bss_info_t
     return RETURN_OK;
 }
 
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+INT _wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map);
+
 INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
+{
+    int status;
+    bool b_320mhz = false;
+    wifi_radio_info_t *radio;
+
+    radio = get_radio_by_rdk_index(index);
+    if (radio->oper_param.channelWidth == WIFI_CHANNELBANDWIDTH_320MHZ) {
+        b_320mhz = true;
+        radio->oper_param.channelWidth = WIFI_CHANNELBANDWIDTH_160MHZ;
+    }
+
+    status = _wifi_hal_createVAP(index, map);
+
+    if (b_320mhz) {
+        radio->oper_param.channelWidth = WIFI_CHANNELBANDWIDTH_320MHZ;
+        platform_set_csa(index, &radio->oper_param);
+    }
+
+    return status;
+}
+
+INT _wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
+#else
+INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
+#endif
 {
     wifi_radio_info_t *radio;
     wifi_interface_info_t *interface;

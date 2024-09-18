@@ -1059,6 +1059,7 @@ void platform_config_eht_chanspec(wifi_radio_index_t index, wifi_radio_operation
 bool platform_is_bss_up(char* ifname);
 void platform_bss_enable(char* ifname, bool enable);
 enum nl80211_chan_width platform_get_bandwidth(wifi_interface_info_t *interface);
+void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 #endif
 
 
