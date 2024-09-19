@@ -65,4 +65,7 @@ uint32_t     hash_map_count    (hash_map_t *map);
 void     *hash_map_get_first    (hash_map_t *map);
 void     *hash_map_get_next    (hash_map_t *map, void *data);
 
+#define hash_map_foreach(map, p) \
+    for (p = hash_map_get_first(map); p != NULL; p = hash_map_get_next(map, p))
+
 #endif // _COLLECTION_H_

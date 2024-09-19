@@ -1291,6 +1291,48 @@ wifi_interface_info_t* get_private_vap_interface(wifi_radio_info_t *radio)
     }
     return NULL;
 }
+
+int wifi_hal_get_vap_interface_type(wifi_vap_name_t vap_name, wifi_vap_type_t vap_type)
+{
+    char *last_underscore;
+    int len;
+
+    if (vap_name == NULL) {
+        return -1;
+    }
+
+    last_underscore = strrchr(vap_name, '_');
+    if (last_underscore == NULL) {
+        return -1;
+    }
+
+    len = last_underscore - vap_name + 1;
+    strncpy(vap_type, vap_name, len);
+    vap_type[len] = '\0';
+
+    return 0;
+}
+
+wifi_interface_info_t *wifi_hal_get_vap_interface_by_type(wifi_radio_info_t *radio,
+    wifi_vap_type_t vap_type)
+{
+    wifi_interface_info_t *interface;
+    wifi_vap_info_t *vap;
+
+    if (radio == NULL) {
+        return NULL;
+    }
+
+    hash_map_foreach(radio->interface_map, interface) {
+        vap = &interface->vap_info;
+        if (strncmp(vap->vap_name, vap_type, strnlen(vap_type, sizeof(wifi_vap_type_t))) == 0) {
+            return interface;
+        }
+    }
+
+    return NULL;
+}
+
 int getIpStringFromAdrress (char * ipString, ip_addr_t * ip)
 {
     if (ip->family == wifi_ip_family_ipv4) {

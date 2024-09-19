@@ -811,6 +811,104 @@ void wps_enum_to_string(unsigned int methods, char *str, int len) {
     }
 }
 
+#if defined(CONFIG_WPS)
+static int wifi_hal_band_to_wps_band(wifi_freq_bands_t hal_band, u8 *wps_band)
+{
+    switch (hal_band) {
+    case WIFI_FREQUENCY_2_4_BAND:
+        *wps_band = WPS_RF_24GHZ;
+        break;
+    case WIFI_FREQUENCY_5_BAND:
+    case WIFI_FREQUENCY_5L_BAND:
+    case WIFI_FREQUENCY_5H_BAND:
+        *wps_band = WPS_RF_50GHZ;
+        break;
+    case WIFI_FREQUENCY_6_BAND:
+        /* WPS is not supported in 6G */
+        *wps_band = 0;
+        break;
+    default:
+        wifi_hal_error_print("%s:%d Unsupported frequency band\n", __func__, __LINE__);
+        return -1;
+    }
+
+    return 0;
+}
+
+static bool wifi_hal_is_wps_enabled(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
+    struct hostapd_bss_config *conf)
+{
+    return vap->u.bss_info.wps.enable && !conf->ignore_broadcast_ssid &&
+        radio->oper_param.band != WIFI_FREQUENCY_6_BAND;
+}
+
+static void wifi_hal_wps_init(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
+    struct hostapd_bss_config *conf)
+{
+    u8 wps_band;
+    wifi_vap_type_t vap_type;
+    wifi_radio_info_t *radio_iter;
+    wifi_interface_info_t *interface_iter;
+
+    conf->wps_state = 0;
+    conf->wps_rf_bands = 0;
+
+    if (!wifi_hal_is_wps_enabled(radio, vap, conf)) {
+        return;
+    }
+
+    if (wifi_hal_get_vap_interface_type(vap->vap_name, vap_type) < 0) {
+        wifi_hal_error_print("%s:%d failed to get vap type for %s\n", __func__, __LINE__,
+            vap->vap_name);
+        return;
+    }
+
+    conf->wps_state |= WPS_STATE_CONFIGURED;
+
+    for (int i = 0; i < g_wifi_hal.num_radios; i++) {
+        if ((radio_iter = get_radio_by_rdk_index(i)) == NULL) {
+            continue;
+        }
+
+        if ((interface_iter = wifi_hal_get_vap_interface_by_type(radio_iter, vap_type)) == NULL) {
+            continue;
+        }
+
+        if (wifi_hal_band_to_wps_band(radio_iter->oper_param.band, &wps_band) < 0) {
+            continue;
+        }
+
+        // Advertise all bands supported by AP
+        conf->wps_rf_bands |= wps_band;
+
+        // Use first interface UUID for all bands
+        if (is_nil_uuid(conf->uuid)) {
+            uuid_gen_mac_addr(interface_iter->mac, conf->uuid);
+        }
+    }
+
+    if (vap->u.bss_info.wps.methods ==
+        (WIFI_ONBOARDINGMETHODS_PUSHBUTTON | WIFI_ONBOARDINGMETHODS_PIN)) {
+        strncpy(conf->config_methods, "label display push_button keypad", WPS_METHODS_SIZE - 1);
+    } else if (vap->u.bss_info.wps.methods == WIFI_ONBOARDINGMETHODS_PUSHBUTTON) {
+        strncpy(conf->config_methods,
+            "display virtual_push_button physical_push_button push_button virtual_display",
+            WPS_METHODS_SIZE - 1);
+    } else if (vap->u.bss_info.wps.methods == WIFI_ONBOARDINGMETHODS_PIN) {
+        strncpy(conf->config_methods, "keypad label display", WPS_METHODS_SIZE - 1);
+    }
+    wifi_hal_info_print("%s:%d Wi-Fi WPS config methods: %d\n", __func__, __LINE__,
+        vap->u.bss_info.wps.methods);
+
+    if (strlen(vap->u.bss_info.wps.pin) != 0) {
+        strncpy(conf->ap_pin, vap->u.bss_info.wps.pin, WPS_PIN_SIZE - 1);
+    }
+
+    conf->wps_cred_processing = 1;
+    conf->pbc_in_m1 = 1;
+}
+#endif /* defined(CONFIG_WPS) */
+
 #if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT)
 static struct hostapd_channel_data *hw_mode_get_channel(struct hostapd_hw_modes *mode, int freq,
     int *chan)
@@ -897,29 +995,9 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     conf->isolate = vap->u.bss_info.isolation;
     wifi_hal_dbg_print("%s:%d: AP isolate:%d \r\n", __func__, __LINE__, conf->isolate);
 
-    conf->wps_state = vap->u.bss_info.wps.enable ? WPS_STATE_CONFIGURED : 0;
-    switch (radio->oper_param.band) {
-        case WIFI_FREQUENCY_2_4_BAND:
-            conf->wps_rf_bands = WPS_RF_24GHZ;
-            break;
-        case WIFI_FREQUENCY_5_BAND:
-        case WIFI_FREQUENCY_5L_BAND:
-        case WIFI_FREQUENCY_5H_BAND:
-            conf->wps_rf_bands = WPS_RF_50GHZ;
-            break;
-        case WIFI_FREQUENCY_6_BAND:
-            /* WPS is not supported in 6G */
-            conf->wps_rf_bands = 0;
-            conf->wps_state = 0;
-            break;
-        default:
-            wifi_hal_dbg_print("%s:%d: Unsupported frequency band \n", __func__, __LINE__);
-            return RETURN_ERR;
-    }
-
-    if (conf->wps_state && conf->ignore_broadcast_ssid) {
-        conf->wps_state = 0;
-    }
+#if defined(CONFIG_WPS)
+    wifi_hal_wps_init(radio, vap, conf);
+#endif
 
     //wme_enabled, uapsd_enabled
     conf->wmm_enabled = vap->u.bss_info.wmm_enabled;
@@ -1004,30 +1082,6 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     wifi_hal_dbg_print(" %s: %s 802.11u - NEW IW_En=%d access_network_type=%d conf->[venue_info_set=%d venue_group=%d venue_type=%d hessid="MACF"]\n",
                 __func__, interface->name, conf->interworking, conf->access_network_type,
                 conf->venue_info_set, conf->venue_group, conf->venue_type, MAC_TO_MACF(conf->hessid));
-#if 0
-#ifdef CONFIG_HS20
-    bss->rdk_hs20 = pWifiAp->AP.Cfg.IEEE80211uCfg.PasspointCfg.Status;
-#endif
-#endif
-#ifdef CONFIG_WPS
-    if (conf->wps_state) {
-//        wps_enum_to_string(vap->u.bss_info.wps.methods, (char *)conf->config_methods, WPS_METHODS_SIZE);
-        if (vap->u.bss_info.wps.methods == (WIFI_ONBOARDINGMETHODS_PUSHBUTTON|WIFI_ONBOARDINGMETHODS_PIN) ) {
-            strcpy(conf->config_methods, "label display push_button keypad");
-        } else if (vap->u.bss_info.wps.methods == WIFI_ONBOARDINGMETHODS_PUSHBUTTON) {
-            strcpy(conf->config_methods, "display virtual_push_button physical_push_button push_button virtual_display");
-        } else  if (vap->u.bss_info.wps.methods == WIFI_ONBOARDINGMETHODS_PIN) {
-            strcpy(conf->config_methods, "keypad label display");
-        }
-
-        if (strlen(vap->u.bss_info.wps.pin) != 0) {
-            strncpy(conf->ap_pin, vap->u.bss_info.wps.pin, WPS_PIN_SIZE - 1);
-        }
-        conf->wps_cred_processing = 1;
-        conf->pbc_in_m1 = 1;
-        wifi_hal_info_print("%s:%d, Wi-Fi WPS config method:%d\n", __func__, __LINE__,vap->u.bss_info.wps.methods);
-    }
-#endif
     hostapd_set_security_params(conf, 1);
     if (vap->u.bss_info.interworking.passpoint.enable) {
         wifi_hal_dbg_print("gafDisable %d,p2pDisable %d l2tfi %d\n",vap->u.bss_info.interworking.passpoint.gafDisable,vap->u.bss_info.interworking.passpoint.p2pDisable,vap->u.bss_info.interworking.passpoint.l2tif);

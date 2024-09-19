@@ -24,6 +24,7 @@
 #include <utils/includes.h>
 #include "utils/common.h"
 #include "utils/eloop.h"
+#include "utils/uuid.h"
 #include "common/ieee802_11_defs.h"
 #include "common/wpa_ctrl.h"
 #include "common/sae.h"
@@ -485,6 +486,8 @@ typedef struct {
     bool radio_presence; //True for ECO mode Active radio, false for ECO mode power down sleeping radio
 } wifi_radio_info_t;
 
+typedef wifi_vap_name_t wifi_vap_type_t;
+
 typedef enum {
     PLATFORM_FLAGS_SET_BSS                 = 0x1,
     PLATFORM_FLAGS_CONTROL_PORT_FRAME      = 0x1 << 1,
@@ -774,6 +777,9 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio);
 wifi_interface_info_t* get_private_vap_interface(wifi_radio_info_t *radio);
 wifi_interface_info_t* get_primary_interface(wifi_radio_info_t *radio);
 wifi_interface_info_t* get_private_vap_interface(wifi_radio_info_t *radio);
+int wifi_hal_get_vap_interface_type(wifi_vap_name_t vap_name, wifi_vap_type_t vap_type);
+wifi_interface_info_t *wifi_hal_get_vap_interface_by_type(wifi_radio_info_t *radio,
+    wifi_vap_type_t vap_type);
 int nl80211_init_primary_interfaces();
 int nl80211_init_radio_info();
 int getIpStringFromAdrress(char * ipString,  ip_addr_t * ip);
