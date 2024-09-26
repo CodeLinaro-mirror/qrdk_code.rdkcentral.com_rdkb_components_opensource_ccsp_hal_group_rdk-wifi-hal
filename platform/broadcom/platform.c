@@ -82,7 +82,7 @@ int platform_set_ecomode_for_radio(const int wl_idx, const bool eco_pwr_down);
 int platform_set_gpio_config_for_ecomode(const int wl_idx, const bool eco_pwr_down);
 #endif // defined (ENABLED_EDPD) && defined(_SR213_PRODUCT_REQ_)
 
-#if !defined(NEWPLATFORM_PORT) && !defined(_SR213_PRODUCT_REQ_)
+#ifndef NEWPLATFORM_PORT
 static char const *bss_nvifname[] = {
     "wl0",      "wl1",
     "wl0.1",    "wl1.1",
@@ -426,7 +426,7 @@ int nvram_get_vap_enable_status(bool *vap_enable, int vap_index)
     char nvram_name[NVRAM_NAME_SIZE];
 
     memset(interface_name, 0, sizeof(interface_name));
-#if defined(NEWPLATFORM_PORT) || defined(_SR213_PRODUCT_REQ_)
+#ifdef NEWPLATFORM_PORT
     get_interface_name_from_vap_index(vap_index, interface_name);
 #else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
@@ -453,7 +453,7 @@ int nvram_get_current_security_mode(wifi_security_modes_t *security_mode,int vap
     wifi_security_modes_t current_security_mode;
 
     memset(interface_name, 0, sizeof(interface_name));
-#if defined(NEWPLATFORM_PORT) || defined(_SR213_PRODUCT_REQ_)
+#ifdef NEWPLATFORM_PORT
     get_interface_name_from_vap_index(vap_index, interface_name);
 #else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
@@ -496,7 +496,7 @@ int nvram_get_default_password(char *l_password, int vap_index)
     char *key_passphrase;
 
     memset(interface_name, 0, sizeof(interface_name));
-#if defined(NEWPLATFORM_PORT) || defined(_SR213_PRODUCT_REQ_)
+#ifdef NEWPLATFORM_PORT
     get_interface_name_from_vap_index(vap_index, interface_name);
 #else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
@@ -735,7 +735,7 @@ int nvram_get_current_ssid(char *l_ssid, int vap_index)
     char *ssid;
 
     memset(interface_name, 0, sizeof(interface_name));
-#if defined(NEWPLATFORM_PORT) || defined(_SR213_PRODUCT_REQ_)
+#ifdef NEWPLATFORM_PORT
     get_interface_name_from_vap_index(vap_index, interface_name);
 #else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
@@ -1276,7 +1276,7 @@ int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm)
     }
 
     memset(interface_name, 0, sizeof(interface_name));
-#if defined(NEWPLATFORM_PORT) || defined(_SR213_PRODUCT_REQ_)
+#ifdef NEWPLATFORM_PORT
     get_interface_name_from_vap_index(vap_index, interface_name);
 #else
     get_ccspwifiagent_interface_name_from_vap_index(vap_index, interface_name);
