@@ -427,7 +427,40 @@ INT wifi_hal_send_mgmt_frame_response(int ap_index, int type, int status, int st
     return RETURN_OK;
 }
 
+#if defined(CONFIG_IEEE80211BE) && defined(SCXER10_PORT) && defined(KERNEL_NO_320MHZ_SUPPORT)
+INT _wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
+
 INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+{
+    int status;
+    bool b_320mhz = false;
+    wifi_radio_info_t *radio;
+
+    radio = get_radio_by_rdk_index(index);
+    if ((operationParam->channelWidth == WIFI_CHANNELBANDWIDTH_320MHZ) && operationParam->enable) {
+        b_320mhz = true;
+        operationParam->channelWidth = WIFI_CHANNELBANDWIDTH_160MHZ;
+    }
+
+    status = _wifi_hal_setRadioOperatingParameters(index, operationParam);
+
+    if (b_320mhz) {
+        radio->oper_param.channelWidth = WIFI_CHANNELBANDWIDTH_320MHZ;
+        if (radio->oper_param.enable) {
+            platform_set_csa(index, &radio->oper_param);
+        } else {
+            platform_set_chanspec(index, &radio->oper_param, true);
+        }
+        operationParam->channelWidth = WIFI_CHANNELBANDWIDTH_320MHZ;
+    }
+
+    return status;
+}
+
+INT _wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+#else
+INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
+#endif
 {
     wifi_radio_info_t *radio;
     int op_class;

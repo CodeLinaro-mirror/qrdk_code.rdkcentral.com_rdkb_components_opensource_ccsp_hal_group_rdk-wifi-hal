@@ -45,7 +45,6 @@ FILE *v_secure_popen(const char *direction, const char *command, ...);
 int v_secure_pclose(FILE *);
 static bool platform_radio_state(wifi_radio_index_t index);
 static bool platform_is_eht_enabled(wifi_radio_index_t index);
-static void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam, bool b_check_radio);
 static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec);
 static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec);
 static enum nl80211_chan_width bandwidth_str_to_nl80211_width(char *bandwidth);
@@ -2833,7 +2832,7 @@ void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *ope
     }
 }
 
-static void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam, bool b_check_radio)
+void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam, bool b_check_radio)
 {
     char new_chanspec[32] = {'\0'};
 

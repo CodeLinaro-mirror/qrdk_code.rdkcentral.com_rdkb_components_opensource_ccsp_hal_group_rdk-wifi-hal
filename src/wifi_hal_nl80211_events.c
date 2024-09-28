@@ -570,7 +570,7 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
         ch_type = nla_get_u32(tb[NL80211_ATTR_WIPHY_CHANNEL_TYPE]);
     }
 
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE) && defined(KERNEL_NO_320MHZ_SUPPORT)
     radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
     if (radio && radio->oper_param.band == WIFI_FREQUENCY_6_BAND) { 
         bw = platform_get_bandwidth(interface);
@@ -579,7 +579,7 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
     if(tb[NL80211_ATTR_CHANNEL_WIDTH]) {
         bw = nla_get_u32(tb[NL80211_ATTR_CHANNEL_WIDTH]);
     }
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE) && defined(KERNEL_NO_320MHZ_SUPPORT)
     }
 #endif
 
