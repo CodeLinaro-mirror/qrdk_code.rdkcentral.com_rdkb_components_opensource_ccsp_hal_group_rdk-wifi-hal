@@ -1560,6 +1560,13 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         iface->conf->ht_capab |= HT_CAP_INFO_SUPP_CHANNEL_WIDTH_SET;
     }
 
+    if (iface->current_mode->mode != HOSTAPD_MODE_IEEE80211B &&
+        iface->current_mode->mode != HOSTAPD_MODE_IEEE80211G &&
+        (iface->conf->ht_capab & HT_CAP_INFO_DSSS_CCK40MHZ)) {
+        wifi_hal_info_print("%s:%d Disable HT capability [DSSS_CCK-40] on 5 GHz band\n",__func__,__LINE__);
+        iface->conf->ht_capab &= ~HT_CAP_INFO_DSSS_CCK40MHZ;
+    }
+
     iface->conf->vht_capab &= ~VHT_CAP_SUPP_CHAN_WIDTH_MASK;
     if (param->channelWidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
         iface->conf->vht_capab |= VHT_CAP_SUPP_CHAN_WIDTH_160MHZ;
