@@ -228,7 +228,6 @@ INT wifi_hal_init()
     pthread_mutex_init(&g_wifi_hal.hapd_lock, &g_wifi_hal.hapd_lock_attr);
 
     pthread_mutex_init(&g_wifi_hal.nl_create_socket_lock, NULL);
-    pthread_mutex_init(&g_wifi_hal.steering_data_lock, NULL);
     g_wifi_hal.netlink_socket_map = hash_map_create();
 
     if (init_nl80211() != 0) {
@@ -1314,14 +1313,13 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             }
 #endif
         }
-
-        if (vap->vap_mode == wifi_vap_mode_ap) {
 #if defined(CMXB7_PORT) || defined(_PLATFORM_RASPBERRYPI_)
-            if (set_acl == 1) {
-                nl80211_set_acl(interface);
-            }
+        if (set_acl == 1) {
+            nl80211_set_acl(interface);
+        }
 #else
-            //Call vendor HAL
+        //Call vendor HAL
+        if (vap->vap_mode == wifi_vap_mode_ap) {
             if (vap->u.bss_info.mac_filter_enable == TRUE) {
                 if (vap->u.bss_info.mac_filter_mode == wifi_mac_filter_mode_black_list) {
                     //blacklist
@@ -1341,9 +1339,8 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                     __LINE__, vap->vap_index);
                 return RETURN_ERR;
             }
-#endif // CMXB7_PORT || _PLATFORM_RASPBERRYPI_
-            re_configure_steering_mac_list(interface);
         }
+#endif // CMXB7_PORT || _PLATFORM_RASPBERRYPI_
         if (vap->vap_mode == wifi_vap_mode_ap) {
             wifi_hal_info_print("%s:%d: vap index:%d set power:%d\n",  __func__, __LINE__,
                 vap->vap_index, vap->u.bss_info.mgmtPowerControl);
@@ -3940,46 +3937,4 @@ bool is_db_upgrade_required(char* inactive_firmware)
     return true;
 #endif
     return false;
-}
-
-int wifi_hal_set_acl_mode(uint32_t apIndex, uint32_t mac_filter_mode)
-{
-    wifi_interface_info_t *interface = get_interface_by_vap_index(apIndex);
-    if (interface == NULL) {
-        wifi_hal_error_print("%s:%d: WiFi interface not found for vap:%d\n", __func__, __LINE__, apIndex);
-        return RETURN_ERR;
-    }
-    return (nl80211_set_acl_mode(interface, mac_filter_mode));
-}
-
-int steering_set_acl_mode(uint32_t apIndex, uint32_t mac_filter_mode)
-{
-    wifi_vap_info_t *vap;
-    wifi_interface_info_t *interface = get_interface_by_vap_index(apIndex);
-    if (interface == NULL) {
-        wifi_hal_error_print("%s:%d: WiFi interface not found for vap:%d\n", __func__, __LINE__, apIndex);
-        return RETURN_ERR;
-    }
-
-    vap = &interface->vap_info;
-    if (vap->vap_mode != wifi_vap_mode_ap) {
-        wifi_hal_error_print("%s:%d: sta vap:%d does not support this\n", __func__, __LINE__, vap->vap_index);
-        return RETURN_ERR;
-    }
-
-    if (vap->u.bss_info.mac_filter_enable == true) {
-        if (vap->u.bss_info.mac_filter_mode != wifi_mac_filter_mode_black_list) {
-            wifi_hal_error_print("%s:%d: user configured mac filter mode:%d for vap:%d\n", __func__, __LINE__,
-                                        vap->u.bss_info.mac_filter_mode, apIndex);
-            return RETURN_ERR;
-        } else if (vap->u.bss_info.mac_filter_mode == mac_filter_mode) {
-            wifi_hal_error_print(":%s:%d mac filtermode is already set for vap:%d\n", __func__, __LINE__, vap->vap_index);
-            return RETURN_OK;
-        }
-    } else {
-        wifi_hal_info_print("%s:%d: force enable mac mode for vap:%d\n", __func__, __LINE__, apIndex);
-        vap->u.bss_info.mac_filter_enable = true;
-    }
-
-    return (nl80211_set_acl_mode(interface, mac_filter_mode));
 }
