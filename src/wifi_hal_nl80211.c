@@ -6045,18 +6045,6 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
         return -1;
     }
 
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
-#if defined(KERNEL_NO_320MHZ_SUPPORT)
-    if ((radio->oper_param.channelWidth == WIFI_CHANNELBANDWIDTH_320MHZ) && (radio->oper_param.variant & WIFI_80211_VARIANT_BE)) {
-        platform_config_eht_chanspec(radio->rdk_radio_index, &radio->oper_param);
-        goto Exit;
-    } else {
-        platform_set_eht(radio->rdk_radio_index, (radio->oper_param.variant & WIFI_80211_VARIANT_BE) ? true : false);
-    }
-#else
-    platform_set_eht(radio->rdk_radio_index, (radio->oper_param.variant & WIFI_80211_VARIANT_BE) ? true : false);
-#endif
-#endif
 #if defined(VNTXER5_PORT)
     platform_set_radio_mld_bonding(radio);
 #endif

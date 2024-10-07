@@ -36,6 +36,9 @@
 #endif // XB10_PORT
 
 #if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+static bool l_eht_set = false;
+void (*g_eht_oneshot_notify)(wifi_interface_info_t *interface) = NULL;
+
 /*
 If include secure_wrapper.h, will need to convert other system calls with v_secure_system calls
 #include <secure_wrapper.h>
@@ -43,12 +46,18 @@ If include secure_wrapper.h, will need to convert other system calls with v_secu
 int v_secure_system(const char *command, ...);
 FILE *v_secure_popen(const char *direction, const char *command, ...);
 int v_secure_pclose(FILE *);
+
 static bool platform_radio_state(wifi_radio_index_t index);
 static bool platform_is_eht_enabled(wifi_radio_index_t index);
+static void platform_set_eht_hal_callback(wifi_interface_info_t *interface);
+static void platform_wait_for_eht(void);
+static void platform_set_eht(wifi_radio_index_t index, bool enable);
+#if defined(KERNEL_NO_320MHZ_SUPPORT)
 static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec);
 static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec);
 static enum nl80211_chan_width bandwidth_str_to_nl80211_width(char *bandwidth);
 static enum nl80211_chan_width platform_get_chanspec_bandwidth(char *chanspec);
+#endif
 #endif
 
 #define BUFFER_LENGTH_WIFIDB 256
@@ -335,6 +344,11 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
             system(cmd);
         }
     }
+
+#if defined(CONFIG_IEEE80211BE) && defined(SCXER10_PORT)
+    platform_set_eht(index, (operationParam->variant & WIFI_80211_VARIANT_BE) ? true : false);
+#endif
+
     return 0;
 }
 
@@ -2672,6 +2686,55 @@ static bool platform_is_eht_enabled(wifi_radio_index_t index)
     return (eht[0] == '1') ? true : false;
 }
 
+static void platform_set_eht_hal_callback(wifi_interface_info_t *interface)
+{
+    wifi_hal_dbg_print("%s:%d EHT completed for %s\n", __func__, __LINE__, interface->name);
+    l_eht_set = true;
+}
+
+static void platform_wait_for_eht(void)
+{
+    int i;
+
+    usleep(200*1000);
+    for (i = 0; i < 32; i++) {
+        if (l_eht_set) {
+            return;
+        }
+        usleep(25*1000);
+    }
+    return;
+}
+
+static void platform_set_eht(wifi_radio_index_t index, bool enable)
+{
+    bool eht_enabled;
+    bool radio_up;
+
+    eht_enabled = platform_is_eht_enabled(index);
+    if (eht_enabled == enable) {
+        return;
+    }
+
+    radio_up = platform_radio_state(index);
+    if (radio_up) {
+        v_secure_system("wl -i wl%d down", index);
+    }
+    v_secure_system("wl -i wl%d eht %d", index, (enable) ? 1 : 0);
+    wifi_hal_dbg_print("%s: wl%d eht changed to %d\n", __func__, index, (enable == true) ? 1 : 0);
+    if (radio_up) {
+        l_eht_set = false;
+        g_eht_oneshot_notify = platform_set_eht_hal_callback;
+        v_secure_system("wl -i wl%d up", index);
+        platform_wait_for_eht();
+    }
+
+    g_eht_oneshot_notify = NULL;
+
+    return;
+}
+
+#if defined(KERNEL_NO_320MHZ_SUPPORT)
 static void platform_get_current_chanspec(char *ifname, char *cur_chanspec, size_t size)
 {
      FILE *fp = NULL;
@@ -2789,27 +2852,6 @@ void platform_switch_channel(wifi_interface_info_t *interface, struct csa_settin
     v_secure_system("wl -i %s csa %d %d %s", interface->name, settings->block_tx, settings->cs_count, chanspec);
 }
 
-void platform_set_eht(wifi_radio_index_t index, bool enable)
-{
-    bool eht_enabled;
-    bool radio_up;
-
-    eht_enabled = platform_is_eht_enabled(index);
-    if (eht_enabled == enable) {
-        return;
-    }
-
-    radio_up = platform_radio_state(index);
-    if (radio_up) {
-        v_secure_system("wl -i wl%d down", index);
-    }
-    v_secure_system("wl -i wl%d eht %d", index, (enable) ? 1 : 0);
-    wifi_hal_dbg_print("%s: wl%d eht changed to %d\n", __func__, index, (enable == true) ? 1 : 0);
-    if (radio_up) {
-        v_secure_system("wl -i wl%d up", index);
-    }
-}
-
 void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
 {
     char chanspec[32] = {'\0'};
@@ -2910,6 +2952,7 @@ void platform_bss_enable(char* ifname, bool enable)
         v_secure_system("wl -i %s bss down", ifname);
     }
 }
+#endif
 #endif
 
 #ifdef CONFIG_IEEE80211BE

@@ -1059,7 +1059,8 @@ INT platform_set_intf_mld_bonding(wifi_radio_info_t *radio, wifi_interface_info_
 #endif
 
 #if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
-void platform_set_eht(wifi_radio_index_t index, bool enable);
+extern void (*g_eht_oneshot_notify)(wifi_interface_info_t *interface);
+#if defined(KERNEL_NO_320MHZ_SUPPORT)
 void platform_switch_channel(wifi_interface_info_t *interface, struct csa_settings *settings);
 void platform_config_eht_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 bool platform_is_bss_up(char* ifname);
@@ -1067,6 +1068,7 @@ void platform_bss_enable(char* ifname, bool enable);
 enum nl80211_chan_width platform_get_bandwidth(wifi_interface_info_t *interface);
 void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam, bool b_check_radio);
+#endif
 #endif
 
 
