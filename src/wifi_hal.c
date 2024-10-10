@@ -2402,26 +2402,26 @@ static int decode_bss_info_to_neighbor_ap_info(wifi_neighbor_ap2_t *ap, const wi
             str = "WEP";
             break;
         case wifi_security_mode_wpa_personal:
-            str = "WPA";
+            str = "WPA-Personal";
             break;
         case wifi_security_mode_wpa_enterprise:
             str = "WPA-Enterprise";
             break;
         case wifi_security_mode_wpa2_personal:
-            str = "WPA2";
+            str = "WPA2-Personal";
             break;
         case wifi_security_mode_wpa2_enterprise:
             str = "WPA2-Enterprise";
             break;
         case wifi_security_mode_wpa_wpa2_personal:
-            str = "WPA-WPA2";
+            str = "WPA-WPA2-Personal";
             break;
         case wifi_security_mode_wpa_wpa2_enterprise:
             str = "WPA-WPA2-Enterprise";
             break;
         /* For future usage */
         case wifi_security_mode_wpa3_personal:
-            str = "WPA3";
+            str = "WPA3-Personal";
             break;
         case wifi_security_mode_wpa3_transition:
             str = "WPA3-Transition";
@@ -2478,12 +2478,15 @@ static int decode_bss_info_to_neighbor_ap_info(wifi_neighbor_ap2_t *ap, const wi
     }
 
     // - ap_SupportedStandards
-    if (wifi_ieee80211Variant_to_str(ap->ap_SupportedStandards, sizeof(ap->ap_SupportedStandards), bss->supp_standards)) {
+    // 4th argument - Any prefix to be added before the standard i.e., 802.11
+    if (wifi_ieee80211Variant_to_str(ap->ap_SupportedStandards, sizeof(ap->ap_SupportedStandards),
+            bss->supp_standards, "")) {
         ret = RETURN_ERR;
     }
 
     // - ap_OperatingStandards
-    if (wifi_ieee80211Variant_to_str(ap->ap_OperatingStandards, sizeof(ap->ap_OperatingStandards), bss->oper_standards)) {
+    if (wifi_ieee80211Variant_to_str(ap->ap_OperatingStandards, sizeof(ap->ap_OperatingStandards),
+            bss->oper_standards, "")) {
         ret = RETURN_ERR;
     }
 
@@ -2972,7 +2975,7 @@ static INT _wifi_hal_getNeighboringWiFiStatus(INT radioIndex, wifi_neighbor_ap2_
         pthread_mutex_unlock(&interface->scan_state_mutex);
         wifi_hal_dbg_print("%s:%d: [SCAN] Scan is running, come later\n", __func__, __LINE__);
         errno = EAGAIN;
-        return WIFI_HAL_INTERNAL_ERROR;
+        return WIFI_HAL_NOT_READY;
     }
 
 get_results:
