@@ -8787,7 +8787,11 @@ int wifi_drv_update_ft_ies(void *priv, const u8 *md,
     return 0;
 }
 
+#if HOSTAPD_VERSION >= 211
+int wifi_drv_stop_ap(void *priv, int link_id)
+#else
 int wifi_drv_stop_ap(void *priv)
+#endif /* HOSTAPD_VERSION >= 211 */
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
     return 0;
@@ -9455,7 +9459,11 @@ int wifi_drv_get_inact_sec(void *priv, const u8 *addr)
     return data.inactive_msec / 1000;
 }
 
+#if HOSTAPD_VERSION >= 211
+int wifi_drv_flush(void *priv, int link_id)
+#else
 int wifi_drv_flush(void *priv)
+#endif /* HOSTAPD_VERSION >= 211 */
 {
     wifi_interface_info_t *interface;
     struct nl_msg *msg;

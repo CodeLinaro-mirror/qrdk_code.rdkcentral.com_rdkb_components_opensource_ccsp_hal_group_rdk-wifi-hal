@@ -3371,28 +3371,37 @@ static inline int get_mld_id_for_ap(int ap_index)
 
 int update_hostap_mlo(wifi_interface_info_t *interface) {
     /* TODO: add correct way to configure MLD. These changes are done only for
-    * testing wifi-7 single-link connection */
-    struct hostapd_bss_config *const conf = &interface->u.ap.conf;
-    struct hostapd_data *hapd = &interface->u.ap.hapd;
+     * testing wifi-7 single-link connection */
+    struct hostapd_bss_config *conf;
+    struct hostapd_data *hapd;
+
+    conf = &interface->u.ap.conf;
+    hapd = &interface->u.ap.hapd;
 
     conf->mld_ap = !conf->disable_11be;
 
+    conf->mld_id = -1;
+    free(hapd->mld);
+    hapd->mld = NULL;
+    hapd->mld_link_id = 0;
+
     if (conf->mld_ap) {
-        const wifi_vap_info_t * const vap = &interface->vap_info;
+        wifi_vap_info_t *vap;
+
+        vap = &interface->vap_info;
 
         conf->mld_id = get_mld_id_for_ap(vap->vap_index);
-        os_memcpy(hapd->mld_addr, hapd->own_addr, ETH_ALEN);
+        hapd->mld = malloc(sizeof(*hapd->mld));
+        memset(hapd->mld, 0, sizeof(*hapd->mld));
+        os_memcpy(hapd->mld->mld_addr, hapd->own_addr, ETH_ALEN);
         os_memcpy(conf->mld_addr, hapd->own_addr, ETH_ALEN);
-    } else {
-        conf->mld_id = 0;
-        os_memset(hapd->mld_addr, 0, ETH_ALEN);
-        os_memset(conf->mld_addr, 0, ETH_ALEN);
+        dl_list_init(&hapd->mld->links);
+        snprintf(hapd->mld->name, sizeof(hapd->mld->name), "mld_id_%d", vap->vap_index);
+        hostapd_mld_add_link(hapd);
     }
 
-    wifi_hal_info_print(
-        "%s:%d: mlo vap: %s - mld_ap:%d mld_id:%d mld_addr:" MACSTR "\n",
-        __func__, __LINE__, interface->name, conf->mld_ap, conf->mld_id,
-        MAC2STR(hapd->mld_addr));
+    wifi_hal_info_print("%s:%d: mlo vap: %s - mld_ap:%d mld_id:%d mld_link_id:%d\n", __func__,
+        __LINE__, interface->name, conf->mld_ap, conf->mld_id, hapd->mld_link_id);
 
     return RETURN_OK;
 }

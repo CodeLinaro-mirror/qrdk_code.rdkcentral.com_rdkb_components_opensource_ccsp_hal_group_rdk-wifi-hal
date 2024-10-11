@@ -205,6 +205,10 @@ extern "C" {
 
 #define SSID_MAX_LEN                32
 
+#if HOSTAPD_VERSION >= 211
+#define CHANWIDTH_320MHZ CONF_OPER_CHWIDTH_320MHZ
+#endif /* HOSTAPD_VERSION >= 211 */
+
 extern const struct wpa_driver_ops g_wpa_driver_nl80211_ops;
 #ifdef CONFIG_WIFI_EMULATOR
 extern const struct wpa_driver_ops g_wpa_supplicant_driver_nl80211_ops;

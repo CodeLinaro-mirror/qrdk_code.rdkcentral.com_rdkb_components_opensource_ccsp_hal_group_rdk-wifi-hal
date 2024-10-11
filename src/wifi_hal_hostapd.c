@@ -83,13 +83,9 @@ void wifi_authenticator_run()
 void init_radius_config(wifi_interface_info_t *interface)
 {
     if (!interface->vap_initialized) {
-        struct hostapd_radius_servers *radius;
         struct hostapd_bss_config *conf;
-        struct hostapd_radius_server *servers;
         char *config_methods = (char *)malloc(WPS_METHODS_SIZE);
         memset(config_methods, '\0', WPS_METHODS_SIZE);
-        char *shared_secret_1 = NULL;
-        char *shared_secret_2 = NULL;
 
         //wifi_vap_info_t *vap;
         //int ap_index;
@@ -97,21 +93,9 @@ void init_radius_config(wifi_interface_info_t *interface)
         // vap = &interface->vap_info;
         //  ap_index = vap->vap_index;
 
-        shared_secret_1 = (char *)malloc(64);
-        shared_secret_2 = (char *)malloc(64);
-        servers = (struct hostapd_radius_server *)malloc(2*sizeof(struct hostapd_radius_server));
-        memset(servers, 0, 2*sizeof(struct hostapd_radius_server));
         conf = &interface->u.ap.conf;
-        radius = &interface->u.ap.radius;
-        conf->radius = radius;
-        radius->num_auth_servers = 2;
-        radius->auth_servers = servers;
-        radius->auth_server = &servers[0];
-        radius->num_acct_servers = 0;
-        radius->auth_servers[0].shared_secret = shared_secret_1;
-        radius->auth_servers[1].shared_secret = shared_secret_2;
-        radius->fallback_already_done = false;
-        radius->retry_primary_interval = RADIUS_FALLBACK_TIMER_IN_SECS;
+        conf->radius = &interface->u.ap.radius;
+        conf->radius->num_acct_servers = 0;
 
         conf->nas_identifier = interface->u.ap.nas_identifier;
         char *wpa_passphrase = (char *)malloc(256);
@@ -656,14 +640,34 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 #endif
     if (conf->ieee802_1x || is_open_sec_radius_auth(sec)) {
         conf->disable_pmksa_caching = sec->disable_pmksa_caching;
-        if (conf->ieee802_1x && !conf->eap_server && !conf->radius->auth_servers) {
-            wifi_hal_error_print("%s:%d:Invalid 802.1x configuration in VAP setting\n", __func__, __LINE__);
-            return RETURN_ERR;
-        }
 
         if (sec->u.radius.ip == 0) {
             wifi_hal_error_print("%s:%d:Invalid radius server IP configuration in VAP setting\n", __func__, __LINE__);
             return RETURN_ERR;
+        }
+
+        if (conf->radius->auth_servers == NULL) {
+            static const unsigned int shared_secret_chunk = 64;
+            struct hostapd_radius_server *servers;
+            char *shared_secrets = NULL;
+
+            if ((shared_secrets = malloc(2 * shared_secret_chunk)) == NULL ||
+                (servers = malloc(2 * sizeof(*servers))) == NULL) {
+                wifi_hal_error_print(
+                    "%s:%d: Failed to allocate memory for radius secret or servers\n", __func__,
+                    __LINE__);
+                free(shared_secrets);
+                return RETURN_ERR;
+            }
+            memset(servers, 0, 2 * sizeof(*servers));
+
+            conf->radius->num_auth_servers = 2;
+            conf->radius->auth_servers = servers;
+            conf->radius->auth_server = servers + 1;
+            conf->radius->auth_servers[0].shared_secret = shared_secrets;
+            conf->radius->auth_servers[1].shared_secret = shared_secrets + shared_secret_chunk;
+            conf->radius->fallback_already_done = false;
+            conf->radius->retry_primary_interval = RADIUS_FALLBACK_TIMER_IN_SECS;
         }
 
         char output[256] = {0};
@@ -783,11 +787,21 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 
         //conf->identity_request_retry_interval = sec->u.radius.identity_req_retry_interval;
         //conf->radius->radius_server_retries = sec->u.radius.server_retries;
-    } else if (!is_open_sec(sec)) {
-        // set wpa passphrase security key and indication flag
-        strcpy(conf->ssid.wpa_passphrase, sec->u.key.key);
-        conf->ssid.wpa_passphrase_set = true;
-        conf->osen = 0;
+    } else {
+        if (conf->radius->auth_servers != NULL) {
+            free(conf->radius->auth_servers->shared_secret);
+            free(conf->radius->auth_servers);
+            conf->radius->auth_servers = NULL;
+            conf->radius->auth_server = NULL;
+            conf->radius->num_auth_servers = 0;
+        }
+
+        if (!is_open_sec(sec)) {
+            // set wpa passphrase security key and indication flag
+            strcpy(conf->ssid.wpa_passphrase, sec->u.key.key);
+            conf->ssid.wpa_passphrase_set = true;
+            conf->osen = 0;
+        }
     }
     return RETURN_OK;
 }
@@ -1742,7 +1756,7 @@ static u8 set_he_cap(int val, u8 mask)
 
 int update_hostap_config_params(wifi_radio_info_t *radio)
 {
-    unsigned int bandwidth;
+    unsigned char bandwidth;
     const int aCWmin = 4, aCWmax = 10;
     const struct hostapd_wmm_ac_params ac_bk = { aCWmin, aCWmax, 7, 0, 0 }; /* background traffic */
     const struct hostapd_wmm_ac_params ac_be = { aCWmin, aCWmax, 3, 0, 0 }; /* best effort traffic */
