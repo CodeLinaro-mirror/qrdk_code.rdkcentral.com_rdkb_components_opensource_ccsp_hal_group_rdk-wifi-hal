@@ -3976,7 +3976,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
 #if defined(VNTXER5_PORT)
     int existing_radio_found = 0;
 #endif
-    if (g_wifi_hal.num_radios >= MAX_NUM_RADIOS) {
+    if (g_wifi_hal.num_radios > MAX_NUM_RADIOS) {
         return NL_SKIP;
     }
 
@@ -4954,6 +4954,9 @@ int init_nl80211()
     // dump all phy info
     g_wifi_hal.num_radios = 0;
     memset((unsigned char *)g_wifi_hal.radio_info, 0, MAX_NUM_RADIOS*sizeof(wifi_radio_info_t));
+    for (int i = 0; i < MAX_NUM_RADIOS; i++) {
+        g_wifi_hal.radio_info[i].index = -1;
+    }
 #ifdef CONFIG_WIFI_EMULATOR
     init_interface_map();
 #endif
@@ -10832,7 +10835,7 @@ wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_dom
     if (feat & NL80211_PROTOCOL_FEATURE_SPLIT_WIPHY_DUMP)
         *flags = NLM_F_DUMP;
 
-    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, flags, NL80211_CMD_GET_WIPHY);
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, *flags, NL80211_CMD_GET_WIPHY);
     if (!msg || nla_put_flag(msg, NL80211_ATTR_SPLIT_WIPHY_DUMP)) {
 #endif
         nlmsg_free(msg);
