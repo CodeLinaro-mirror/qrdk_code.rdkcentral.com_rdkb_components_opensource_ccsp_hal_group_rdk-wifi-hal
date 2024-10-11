@@ -1139,7 +1139,11 @@ static void ltq_nl80211_handle_flush_stations(wifi_interface_info_t *interface,
     interface = hash_map_get_first(radio->interface_map);
     while (interface != NULL) {
         if (interface->vap_configured)
+#ifdef MXL_WIFI
+            mxl_drv_event_flush_stations(&interface->u.ap.hapd, data, len);
+#else
             drv_event_ltq_flush_stations(&interface->u.ap.hapd, data, len);
+#endif
 
         interface = hash_map_get_next(radio->interface_map, interface);
     }
