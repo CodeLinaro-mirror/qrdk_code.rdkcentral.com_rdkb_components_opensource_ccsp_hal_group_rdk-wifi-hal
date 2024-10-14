@@ -1405,8 +1405,7 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
     }
 
     while (interface != NULL) {
-        if(interface->vap_info.vap_index > 0)
-        {
+        if(interface->vap_info.vap_index >= 0) {
             existing_vap_indices |= 1<<interface->vap_info.vap_index;
         }
         interface = hash_map_get_next(radio->interface_map, interface);
