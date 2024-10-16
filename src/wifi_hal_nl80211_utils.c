@@ -1754,6 +1754,8 @@ int get_security_encryption_mode_str_from_int(wifi_encryption_method_t encryptio
                 const wifi_security_modes_t security_mode = interface->vap_info.u.bss_info.security.mode;
                 switch (security_mode) {
                     case wifi_security_mode_none:
+                    case wifi_security_mode_wpa_wpa2_personal:
+                    case wifi_security_mode_wpa2_personal:
                     case wifi_security_mode_wpa_enterprise:
                     case wifi_security_mode_wpa2_enterprise:
                     case wifi_security_mode_wpa_wpa2_enterprise:
