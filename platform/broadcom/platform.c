@@ -16,6 +16,12 @@
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) 
 #include <rdk_nl80211_hal.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <semaphore.h>
+#include <stdint.h>
+#include <unistd.h>
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT 
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT)
@@ -171,12 +177,117 @@ static void set_wl_runtime_configs (const wifi_vap_info_map_t *vap_map)
     }
 }
 
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
+#define SEM_NAME "/semlock"
+
+int get_emu_neighbor_stats(uint radio_index, wifi_neighbor_ap2_t **neighbor_ap_array,
+    uint *data_count)
+{
+    FILE *fp;
+    char file_path[64];
+    sem_t *sem;
+    emu_neighbor_stats_t neighbor_header;
+    wifi_neighbor_ap2_t *combined_data;
+    uint existing_count = *data_count;
+
+    wifi_hal_dbg_print("%s:%d: Entered with radio_index = %u\n", __func__, __LINE__, radio_index);
+    snprintf(file_path, sizeof(file_path), "/dev/shm/wifi_neighbor_ap_emu_%u", radio_index);
+
+    if (access(file_path, F_OK) != 0) {
+        wifi_hal_error_print("%s:%d: File does not exist, emulation likely disabled.\n", __func__,
+            __LINE__);
+        return RETURN_ERR;
+    }
+
+    sem = sem_open(SEM_NAME, 0);
+    if (sem == SEM_FAILED) {
+        wifi_hal_error_print("%s:%d: Semaphore does not exist, emulation likely disabled.\n",
+            __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    if (sem_wait(sem) == -1) {
+        wifi_hal_error_print("%s:%d: Failed to acquire semaphore\n", __func__, __LINE__);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    fp = fopen(file_path, "rb");
+    if (fp == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to open file\n", __func__, __LINE__);
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    if (fread(&neighbor_header, sizeof(emu_neighbor_stats_t), 1, fp) != 1) {
+        wifi_hal_error_print("%s:%d: Failed to read header data\n", __func__, __LINE__);
+        fclose(fp);
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    combined_data = malloc(
+        (existing_count + neighbor_header.neighbor_count) * sizeof(wifi_neighbor_ap2_t));
+    if (combined_data == NULL) {
+        wifi_hal_error_print("%s:%d: Memory allocation for combined_data failed\n", __func__,
+            __LINE__);
+        fclose(fp);
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    if (existing_count > 0 && *neighbor_ap_array != NULL) {
+        memcpy(combined_data, *neighbor_ap_array, existing_count * sizeof(wifi_neighbor_ap2_t));
+        free(*neighbor_ap_array);
+    }
+
+    if (fread(combined_data + existing_count, sizeof(wifi_neighbor_ap2_t),
+            neighbor_header.neighbor_count, fp) != neighbor_header.neighbor_count) {
+        wifi_hal_error_print("%s:%d: Failed to read neighbor data:\n", __func__, __LINE__);
+        free(combined_data);
+        fclose(fp);
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    *neighbor_ap_array = malloc(
+        (existing_count + neighbor_header.neighbor_count) * sizeof(wifi_neighbor_ap2_t));
+    if (*neighbor_ap_array == NULL) {
+        wifi_hal_error_print("%s:%d: Memory allocation for neighbor_ap_array failed\n", __func__,
+            __LINE__);
+        free(combined_data);
+        fclose(fp);
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    memcpy(*neighbor_ap_array, combined_data,
+        (existing_count + neighbor_header.neighbor_count) * sizeof(wifi_neighbor_ap2_t));
+    *data_count = existing_count + neighbor_header.neighbor_count;
+    free(combined_data);
+
+    if (sem_post(sem) == -1) {
+        wifi_hal_error_print("%s:%d: Failed to release semaphore\n", __func__, __LINE__);
+    }
+
+    fclose(fp);
+    sem_close(sem);
+    return RETURN_OK;
+}
+#endif
+
 INT wifi_startNeighborScan(INT apIndex, wifi_neighborScanMode_t scan_mode, INT dwell_time, UINT chan_num, UINT *chan_list)
 {
     return wifi_hal_startNeighborScan(apIndex, scan_mode, dwell_time, chan_num, chan_list);
 }
 
-INT wifi_getNeighboringWiFiStatus(INT radio_index, wifi_neighbor_ap2_t **neighbor_ap_array, UINT *output_array_size)
+INT wifi_getNeighboringWiFiStatus(INT radio_index, wifi_neighbor_ap2_t **neighbor_ap_array,
+    UINT *output_array_size)
 {
     int ret;
     ret = wifi_hal_getNeighboringWiFiStatus(radio_index, neighbor_ap_array, output_array_size);
@@ -186,7 +297,12 @@ INT wifi_getNeighboringWiFiStatus(INT radio_index, wifi_neighbor_ap2_t **neighbo
         wifi_hal_error_print("%s:%d: wifi_hal_getNeighboringWiFiStatus failed\n", __func__,
             __LINE__);
     }
-
+#if defined WIFI_EMULATOR_CHANGE
+    if (get_emu_neighbor_stats(radio_index, neighbor_ap_array, output_array_size) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: get_emu_neighbor_stats failed\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+#endif
     return ret;
 }
 

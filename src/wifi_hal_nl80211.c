@@ -51,6 +51,13 @@
 #include <linux/filter.h>
 #include <fcntl.h>
 
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <stdint.h>
+#include <semaphore.h>
+#endif
+
 #ifdef CONFIG_WIFI_EMULATOR
 #include "config_supplicant.h"
 #include "sme.h"
@@ -6198,6 +6205,97 @@ int nl80211_disconnect_sta(wifi_interface_info_t *interface)
 }
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT)
+#define SEM_NAME "/semlock"
+
+int wifi_hal_emu_set_neighbor_stats(unsigned int radio_index, bool emu_state,
+    wifi_neighbor_ap2_t *neighbor_stats, unsigned int count)
+{
+    int fd;
+    emu_neighbor_stats_t *neighbor_data;
+    size_t file_size;
+    char file_path[64];
+    sem_t *sem;
+
+    snprintf(file_path, sizeof(file_path), "/dev/shm/wifi_neighbor_ap_emu_%u", radio_index);
+
+    sem = sem_open(SEM_NAME, O_CREAT, 0666, 1);
+    if (sem == SEM_FAILED) {
+        wifi_hal_error_print("%s:%d: Failed to open semaphore\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    if (sem_wait(sem) == -1) {
+        wifi_hal_error_print("%s:%d: Failed to acquire semaphore\n", __func__, __LINE__);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    if (!emu_state && access(file_path, F_OK) == 0) {
+        fd = open(file_path, O_RDWR);
+        if (fd != -1) {
+            size_t file_size = sizeof(emu_neighbor_stats_t) + count * sizeof(wifi_neighbor_ap2_t);
+            neighbor_data = mmap(0, file_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (neighbor_data != MAP_FAILED) {
+                if (munmap(neighbor_data, file_size) == -1) {
+                    wifi_hal_error_print("%s:%d: Failed to unmap memory: %s\n", __func__, __LINE__,
+                        strerror(errno));
+                }
+            }
+            close(fd);
+        }
+
+        if (remove(file_path) != 0) {
+            wifi_hal_error_print("%s:%d: Failed to remove the file: %s\n", __func__, __LINE__,
+                file_path);
+        }
+        wifi_hal_dbg_print("%s:%d: Emulation disabled; data cleared.\n", __func__, __LINE__);
+
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_OK;
+    }
+
+    file_size = sizeof(emu_neighbor_stats_t) + count * sizeof(wifi_neighbor_ap2_t);
+
+    fd = open(file_path, O_CREAT | O_RDWR, 0666);
+    if (fd == -1) {
+        wifi_hal_error_print("%s:%d: Failed to open file: %s\n", __func__, __LINE__, file_path);
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    if (ftruncate(fd, file_size) == -1) {
+        wifi_hal_error_print("%s:%d: Failed to set file size\n", __func__, __LINE__);
+        close(fd);
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    neighbor_data = mmap(0, file_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (neighbor_data == MAP_FAILED) {
+        wifi_hal_error_print("%s:%d: Failed to map file\n", __func__, __LINE__);
+        close(fd);
+        sem_post(sem);
+        sem_close(sem);
+        return RETURN_ERR;
+    }
+
+    neighbor_data->emu_enable = emu_state;
+    neighbor_data->radio_index = radio_index;
+    neighbor_data->neighbor_count = count;
+    memcpy(neighbor_data->data, neighbor_stats, count * sizeof(wifi_neighbor_ap2_t));
+
+    if (sem_post(sem) == -1) {
+        wifi_hal_error_print("%s:%d: Failed to release semaphore\n", __func__, __LINE__);
+    }
+
+    close(fd);
+    sem_close(sem);
+    return RETURN_OK;
+}
+
 int wifi_hal_emu_set_radio_diag_stats(unsigned int radio_index, bool emu_state,
     wifi_radioTrafficStats2_t *radio_diag_stat, unsigned int count, unsigned int phy_index,
     unsigned int interface_index)
