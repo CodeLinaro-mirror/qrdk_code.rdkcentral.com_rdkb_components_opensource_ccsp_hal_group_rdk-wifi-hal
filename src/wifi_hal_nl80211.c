@@ -12293,6 +12293,30 @@ int    wifi_drv_send_radius_eap_failure(void *priv, int failure_code)
     return 0;
 }
 
+int wifi_drv_send_radius_fallback_and_failover(void *priv, int radius_switch_reason)
+{
+    wifi_interface_info_t *interface;
+    wifi_vap_info_t *vap;
+
+    interface = (wifi_interface_info_t *)priv;
+    vap = &interface->vap_info;
+
+    wifi_device_callbacks_t *callbacks;
+
+    callbacks = get_hal_device_callbacks();
+
+    if (callbacks == NULL) {
+        return -1;
+    }
+
+    for (int i = 0; i < callbacks->num_radius_fallback_failover_cbs; i++) {
+        if (callbacks->radius_failover_fallback_cbs[i] != NULL) {
+            callbacks->radius_failover_fallback_cbs[i](vap->vap_index, radius_switch_reason);
+        }
+    }
+    return 0;
+}
+
 #if HOSTAPD_VERSION >= 210 //2.10
 int     wifi_drv_set_key(void *priv, struct wpa_driver_set_key_params *params)
 #else
@@ -13568,6 +13592,7 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
 #endif // CONFIG_USE_HOSTAP_BTM_PATCH
 #endif // CONFIG_VENDOR_COMMANDS
     .radius_eap_failure = wifi_drv_send_radius_eap_failure,
+    .radius_fallback_failover = wifi_drv_send_radius_fallback_and_failover,
 #ifdef CMXB7_PORT
     .set_chan_dfs_state = nl80211_set_channel_dfs_state,
 #endif
@@ -13726,6 +13751,7 @@ const struct wpa_driver_ops g_wpa_supplicant_driver_nl80211_ops = {
 #endif // CONFIG_USE_HOSTAP_BTM_PATCH
 #endif // CONFIG_VENDOR_COMMANDS
     .radius_eap_failure = wifi_drv_send_radius_eap_failure,
+    .radius_fallback_failover = wifi_drv_send_radius_fallback_and_failover,
 #ifdef CMXB7_PORT
     .set_chan_dfs_state = nl80211_set_channel_dfs_state,
 #endif
