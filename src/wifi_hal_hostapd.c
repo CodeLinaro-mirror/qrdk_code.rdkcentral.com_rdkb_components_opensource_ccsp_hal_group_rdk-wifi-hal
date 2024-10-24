@@ -2470,6 +2470,8 @@ void update_wpa_sm_params(wifi_interface_info_t *interface)
 
         if (data.key_mgmt & WPA_KEY_MGMT_NONE) {
             wpa_sm_set_param(sm, WPA_PARAM_KEY_MGMT, WPA_KEY_MGMT_NONE);
+            wpa_sm_set_param(sm, WPA_PARAM_PAIRWISE, WPA_CIPHER_NONE);
+            wpa_sm_set_param(sm, WPA_PARAM_GROUP, WPA_CIPHER_NONE);
         } else {
             sel = (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256 | wpa_key_mgmt_11w) & data.key_mgmt;
             key_mgmt = pick_akm_suite(sel); 
@@ -2503,9 +2505,14 @@ void update_wpa_sm_params(wifi_interface_info_t *interface)
 
             if (sec->mode == wifi_security_mode_wpa2_personal) {
                 sel = (WPA_KEY_MGMT_PSK | wpa_key_mgmt_11w);
-                wpa_sm_set_param(sm, WPA_PARAM_KEY_MGMT, WPA_KEY_MGMT_PSK);
             } else if (sec->mode == wifi_security_mode_wpa2_enterprise) {
                 sel = (WPA_KEY_MGMT_IEEE8021X | wpa_key_mgmt_11w);
+            } else if (sec->mode == wifi_security_mode_wpa3_transition) {
+                sel = (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_SAE | wpa_key_mgmt_11w);
+            } else if (sec->mode == wifi_security_mode_wpa3_personal) {
+                sel = (WPA_KEY_MGMT_SAE | wpa_key_mgmt_11w);
+            } else if (sec->mode == wifi_security_mode_wpa3_enterprise) {
+                sel = (WPA_KEY_MGMT_IEEE8021X_SHA256 | wpa_key_mgmt_11w);
             } else {
                 wifi_hal_error_print("Unsupported security mode : 0x%x\n", sec->mode);
                 return;
@@ -2612,6 +2619,9 @@ static void wpa_sm_eapol_eap_error_cb(void *ctx, int error_code)
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
 }
 
+#define MAX_STR_LEN 64
+#define SUPPORTED_CIPHERS \
+        "DEFAULT:@SECLEVEL=0"
 void update_eapol_sm_params(wifi_interface_info_t *interface)
 {
     struct eapol_ctx *ctx;
@@ -2642,41 +2652,88 @@ void update_eapol_sm_params(wifi_interface_info_t *interface)
         interface->wpa_s.wpa->eapol = interface->u.sta.wpa_sm->eapol;
         interface->wpa_s.eapol = interface->u.sta.wpa_sm->eapol;
 #endif
-        eapol_sm_notify_portControl(interface->u.sta.wpa_sm->eapol, ForceAuthorized);
         eapol_sm_notify_eap_success(interface->u.sta.wpa_sm->eapol, 1);
         eapol_sm_notify_eap_fail(interface->u.sta.wpa_sm->eapol, 0);
-
-        if (sec->mode == wifi_security_mode_wpa2_enterprise || sec->mode == wifi_security_mode_wpa3_enterprise) {
+#ifndef CONFIG_WIFI_EMULATOR
+        eapol_sm_notify_portControl(interface->u.sta.wpa_sm->eapol, ForceAuthorized);
+#else
+        if ((sec->mode == wifi_security_mode_wpa2_enterprise) ||
+            (sec->mode == wifi_security_mode_wpa3_enterprise)) {
+            eapol_sm_notify_portControl(interface->u.sta.wpa_sm->eapol, Auto);
+        } else {
+            eapol_sm_notify_portControl(interface->u.sta.wpa_sm->eapol, ForceAuthorized);
+        }
+#endif // CONFIG_WIFI_EMULATOR
+        if (sec->mode == wifi_security_mode_wpa2_enterprise ||
+            sec->mode == wifi_security_mode_wpa3_enterprise) {
             switch (sec->u.radius.eap_type) {
-                case WIFI_EAP_TYPE_PWD:
-                    interface->u.sta.wpa_eapol_config.identity = (unsigned char *)&sec->u.radius.identity;
-                    interface->u.sta.wpa_eapol_config.identity_len = strlen(sec->u.radius.identity);
-                    interface->u.sta.wpa_eapol_config.password = (unsigned char *)&sec->u.radius.key;
-                    interface->u.sta.wpa_eapol_config.password_len = strlen(sec->u.radius.key);
-
-                    interface->u.sta.wpa_eapol_method.vendor = EAP_VENDOR_IETF;
-                    interface->u.sta.wpa_eapol_method.method = EAP_TYPE_PWD;
-                    eap_peer_pwd_register();
+            case WIFI_EAP_TYPE_PWD:
+                interface->u.sta.wpa_eapol_method.method = EAP_TYPE_PWD;
+                eap_peer_pwd_register();
                 break;
-                case WIFI_EAP_TYPE_MD5:
-                    eap_peer_md5_register();
+            case WIFI_EAP_TYPE_MD5:
+                interface->u.sta.wpa_eapol_method.method = EAP_TYPE_MD5;
+                eap_peer_md5_register();
                 break;
-                case WIFI_EAP_TYPE_TLS:
-                    eap_peer_tls_register();
+            case WIFI_EAP_TYPE_TLS:
+                interface->u.sta.wpa_eapol_method.method = EAP_TYPE_TLS;
+                eap_peer_tls_register();
                 break;
-                case WIFI_EAP_TYPE_MSCHAPV2:
-                    eap_peer_mschapv2_register();
+            case WIFI_EAP_TYPE_MSCHAPV2:
+                interface->u.sta.wpa_eapol_method.method = EAP_TYPE_MSCHAPV2;
+                eap_peer_mschapv2_register();
                 break;
-                case WIFI_EAP_TYPE_PEAP:
-                    eap_peer_peap_register();
+            case WIFI_EAP_TYPE_PEAP:
+                interface->u.sta.wpa_eapol_method.method = EAP_TYPE_PEAP;
+                eap_peer_peap_register();
                 break;
-                case WIFI_EAP_TYPE_TTLS:
-                    eap_peer_ttls_register();
+            case WIFI_EAP_TYPE_TTLS:
+                interface->u.sta.wpa_eapol_method.method = EAP_TYPE_TTLS;
+                eap_peer_ttls_register();
                 break;
-                default:
-                    wifi_hal_error_print("%s:%d: Unsupported EAP method :%d\n",  __func__, __LINE__, sec->u.radius.eap_type);
-                    return;
+            default:
+                wifi_hal_error_print("%s:%d: Unsupported EAP method :%d\n", __func__, __LINE__,
+                    sec->u.radius.eap_type);
+                return;
             }
+#ifdef CONFIG_WIFI_EMULATOR
+            if (vap->vap_mode == wifi_vap_mode_sta) {
+                if (interface->u.sta.wpa_eapol_config.openssl_ciphers == NULL) {
+                    interface->u.sta.wpa_eapol_config.openssl_ciphers = (char *)malloc(MAX_STR_LEN);
+                    if (interface->u.sta.wpa_eapol_config.openssl_ciphers == NULL) {
+                        wifi_hal_error_print("%s:%d: NULL Pointer\n", __func__, __LINE__);
+                        return;
+                    }
+                }
+                memset(interface->u.sta.wpa_eapol_config.openssl_ciphers, 0, MAX_STR_LEN);
+                strncpy(interface->u.sta.wpa_eapol_config.openssl_ciphers, SUPPORTED_CIPHERS,
+                        MAX_STR_LEN - 1);
+                if (interface->u.sta.wpa_eapol_config.phase2 == NULL) {
+                    interface->u.sta.wpa_eapol_config.phase2 = (char *)malloc(MAX_STR_LEN);
+                    if (interface->u.sta.wpa_eapol_config.phase2 == NULL) {
+                        wifi_hal_error_print("%s:%d: NULL Pointer\n", __func__, __LINE__);
+                        return;
+                    }
+                }
+                memset(interface->u.sta.wpa_eapol_config.phase2, 0, MAX_STR_LEN);
+                switch (sec->u.radius.phase2) {
+                case WIFI_EAP_PHASE2_PAP:
+                    strncpy(interface->u.sta.wpa_eapol_config.phase2, "auth=PAP", MAX_STR_LEN - 1);
+                    break;
+                default:
+                    // using PAP as default value.
+                    strncpy(interface->u.sta.wpa_eapol_config.phase2, "auth=PAP", MAX_STR_LEN - 1);
+                    break;
+                }
+            }
+            interface->u.sta.wpa_eapol_config.fragment_size = 400;
+            eapol_sm_notify_portControl(interface->u.sta.wpa_sm->eapol, Auto);
+#endif // CONFIG_WIFI_EMULATOR
+            interface->u.sta.wpa_eapol_method.vendor = EAP_VENDOR_IETF;
+            interface->u.sta.wpa_eapol_config.identity = (unsigned char *)&sec->u.radius.identity;
+            interface->u.sta.wpa_eapol_config.identity_len = strlen(sec->u.radius.identity);
+            interface->u.sta.wpa_eapol_config.password = (unsigned char *)&sec->u.radius.key;
+            interface->u.sta.wpa_eapol_config.password_len = strlen(sec->u.radius.key);
 
             interface->u.sta.wpa_eapol_config.eap_methods = &interface->u.sta.wpa_eapol_method;
             eapol_sm_notify_config(interface->u.sta.wpa_sm->eapol, &interface->u.sta.wpa_eapol_config, NULL);
