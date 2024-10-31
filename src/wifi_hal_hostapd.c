@@ -2330,6 +2330,7 @@ void update_wpa_sm_params(wifi_interface_info_t *interface)
     unsigned short ie_len;
     mac_addr_str_t bssid_str;
     int sel, key_mgmt = 0;
+    int wpa_key_mgmt_11w = 0;
 
     vap = &interface->vap_info;
     sec = &vap->u.sta_info.security;
@@ -2374,6 +2375,42 @@ void update_wpa_sm_params(wifi_interface_info_t *interface)
     }
 #ifdef CONFIG_WIFI_EMULATOR
     interface->wpa_s.wpa = interface->u.sta.wpa_sm;
+#ifdef CONFIG_IEEE80211W
+    unsigned int ieee80211w;
+    ieee80211w = (enum mfp_options)sec->mfp;
+    switch (ieee80211w) {
+    case MGMT_FRAME_PROTECTION_REQUIRED:
+        wpa_key_mgmt_11w &= ~(WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_IEEE8021X);
+        if (sec->mode == wifi_security_mode_wpa3_transition) {
+            wpa_key_mgmt_11w |= WPA_KEY_MGMT_PSK_SHA256;
+        }
+
+        if (sec->mode == wifi_security_mode_wpa2_personal) {
+            wpa_key_mgmt_11w |= WPA_KEY_MGMT_PSK_SHA256;
+        }
+        /* FALLTHROUGH */
+    case MGMT_FRAME_PROTECTION_OPTIONAL:
+        switch (sec->mode) {
+        case wifi_security_mode_wpa_personal:
+        case wifi_security_mode_wpa2_personal:
+        case wifi_security_mode_wpa_wpa2_personal:
+            wpa_key_mgmt_11w |= WPA_KEY_MGMT_PSK_SHA256;
+            break;
+        case wifi_security_mode_wpa_enterprise:
+        case wifi_security_mode_wpa2_enterprise:
+        case wifi_security_mode_wpa_wpa2_enterprise:
+            wpa_key_mgmt_11w |= WPA_KEY_MGMT_IEEE8021X_SHA256;
+            break;
+        default:
+            break;
+        }
+        break;
+
+    case NO_MGMT_FRAME_PROTECTION:
+    default:
+        break;
+    }
+#endif
 #endif
 
     sm = interface->u.sta.wpa_sm;
@@ -2395,7 +2432,7 @@ void update_wpa_sm_params(wifi_interface_info_t *interface)
         if (data.key_mgmt & WPA_KEY_MGMT_NONE) {
             wpa_sm_set_param(sm, WPA_PARAM_KEY_MGMT, WPA_KEY_MGMT_NONE);
         } else {
-            sel = (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256) & data.key_mgmt;
+            sel = (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256 | wpa_key_mgmt_11w) & data.key_mgmt;
             key_mgmt = pick_akm_suite(sel); 
 
             if (key_mgmt == -1) {
@@ -2425,14 +2462,21 @@ void update_wpa_sm_params(wifi_interface_info_t *interface)
                 wpa_sm_set_param(sm, WPA_PARAM_GROUP, WPA_CIPHER_TKIP);
             }
 
-            if (sec->mode == wifi_security_mode_wpa2_personal)
+            if (sec->mode == wifi_security_mode_wpa2_personal) {
+                sel = (WPA_KEY_MGMT_PSK | wpa_key_mgmt_11w);
                 wpa_sm_set_param(sm, WPA_PARAM_KEY_MGMT, WPA_KEY_MGMT_PSK);
-            else if (sec->mode == wifi_security_mode_wpa2_enterprise)
-                wpa_sm_set_param(sm, WPA_PARAM_KEY_MGMT, WPA_KEY_MGMT_IEEE8021X);
-            else {
+            } else if (sec->mode == wifi_security_mode_wpa2_enterprise) {
+                sel = (WPA_KEY_MGMT_IEEE8021X | wpa_key_mgmt_11w);
+            } else {
                 wifi_hal_error_print("Unsupported security mode : 0x%x\n", sec->mode);
                 return;
             }
+            key_mgmt = pick_akm_suite(sel);
+            if (key_mgmt == -1) {
+                wifi_hal_error_print("Unsupported AKM suite: 0x%x\n", sel);
+                return;
+            }
+            wpa_sm_set_param(sm, WPA_PARAM_KEY_MGMT, key_mgmt);
         }
     }
 

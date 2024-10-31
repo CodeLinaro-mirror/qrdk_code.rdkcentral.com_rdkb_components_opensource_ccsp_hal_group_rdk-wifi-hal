@@ -7644,8 +7644,8 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
         }
 
         interface->wpa_s.current_ssid->ssid_len = 0;
-
-        interface->wpa_s.current_ssid->ieee80211w = 0;
+        interface->wpa_s.current_ssid->key_mgmt = interface->u.sta.wpa_sm->key_mgmt;
+        interface->wpa_s.current_ssid->ieee80211w = security->mfp;
         interface->wpa_s.current_bss->freq = backhaul->freq;
         interface->wpa_s.current_bss->ie_len = interface->ie_len;
         interface->wpa_s.current_bss->beacon_ie_len = interface->beacon_ie_len;
@@ -7714,10 +7714,10 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
             wpa_conf.wpa_group = data.group_cipher;
             wpa_conf.rsn_pairwise = WPA_CIPHER_CCMP;
             if (data.key_mgmt & WPA_KEY_MGMT_NONE) {
-                wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_NONE; 
+                wpa_conf.wpa_key_mgmt = WPA_KEY_MGMT_NONE;
             } else {
                 sel = (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256) & data.key_mgmt;
-                key_mgmt = pick_akm_suite(sel); 
+                key_mgmt = pick_akm_suite(sel);
 
                 if (key_mgmt == -1) {
                     wifi_hal_error_print("Unsupported AKM suite: 0x%x\n", data.key_mgmt);
