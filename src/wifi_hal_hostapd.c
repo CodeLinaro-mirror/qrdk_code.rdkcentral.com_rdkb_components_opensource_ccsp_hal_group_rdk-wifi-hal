@@ -1899,6 +1899,11 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
         iconf->ht_capab |= HT_CAP_INFO_SUPP_CHANNEL_WIDTH_SET;
     }
 
+    iconf->vht_capab &= ~VHT_CAP_SUPP_CHAN_WIDTH_MASK;
+    if (param->channelWidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
+        iconf->vht_capab |= VHT_CAP_SUPP_CHAN_WIDTH_160MHZ;
+    }
+
     //validate_config_params
     if (hostapd_config_check(iconf, 1) < 0) {
         pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
