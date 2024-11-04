@@ -594,6 +594,8 @@ int update_security_config(wifi_vap_security_t *sec, struct hostapd_bss_config *
 #ifdef CONFIG_IEEE80211BE
             switch (sec->mode) {
                 case wifi_security_mode_none:
+                case wifi_security_mode_wpa_wpa2_personal:
+                case wifi_security_mode_wpa2_personal:
                 case wifi_security_mode_wpa_enterprise:
                 case wifi_security_mode_wpa2_enterprise:
                 case wifi_security_mode_wpa_wpa2_enterprise:
