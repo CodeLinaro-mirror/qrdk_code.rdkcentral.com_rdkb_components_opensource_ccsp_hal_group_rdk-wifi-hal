@@ -3267,22 +3267,6 @@ int ovs_br_del_if(const char *brname, const char *ifname)
     return 0;
 }
 
-int nl80211_remove_from_ovs_bridge(const char *if_name)
-{
-    char ovs_brname[IFNAMSIZ];
-
-    if (access(OVS_MODULE, F_OK) == 0) {
-        if (ovs_if_get_br(ovs_brname, if_name) == 0) {
-            wifi_hal_dbg_print("%s:%d delete interface:%s mapping from ovs_brname:%s\n",  __func__, __LINE__, if_name, ovs_brname);
-            if(ovs_br_del_if(ovs_brname, if_name) != 0) {
-                wifi_hal_error_print("%s:%d deleting interface:%s on bridge:%s failed\n",  __func__, __LINE__, if_name, ovs_brname);
-                return -1;
-            }
-        }
-    }
-    return 0;
-}
-
 int nl80211_set_mac(wifi_interface_info_t *interface)
 {
     int ret;
@@ -3406,7 +3390,18 @@ int nl80211_create_bridge(const char *if_name, const char *br_name)
     struct rtnl_link *bridge, *device;
     char ovs_brname[IFNAMSIZ];
     bool is_hotspot_interface = false;
+#if defined(VNTXER5_PORT)
+    int ap_index;
+#endif
     is_hotspot_interface = is_wifi_hal_vap_hotspot_from_interfacename(if_name);
+
+#if defined(VNTXER5_PORT)
+    if (strncmp(if_name, "mld", 3) == 0) {
+        sscanf(if_name + 3, "%d", &ap_index);
+        wifi_hal_info_print("%s:%d: ap_index is %d for interface:%s\n", __func__, __LINE__, ap_index, if_name);
+        is_hotspot_interface |= is_wifi_hal_vap_hotspot(ap_index);
+    }
+#endif
 
     wifi_hal_info_print("%s:%d: bridge:%s interface:%s is hotspot:%d\n", __func__, __LINE__,
         br_name, if_name, is_hotspot_interface);
