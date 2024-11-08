@@ -1677,6 +1677,24 @@ static void print_bw_variants_by_bitmask(uint32_t mask)
     }
 }
 
+#if defined(MXL_WIFI)
+static u8 find_bit_offset(u8 val)
+{
+    u8 res = 0;
+    for (; val; val >>= 1) {
+        if (val & 1)
+            break;
+        res++;
+    }
+    return res;
+}
+
+static u8 set_he_cap(int val, u8 mask)
+{
+    return (u8) (mask & (val << find_bit_offset(mask)));
+}
+#endif
+
 int update_hostap_config_params(wifi_radio_info_t *radio)
 {
     unsigned int bandwidth;
@@ -1716,6 +1734,40 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     iconf->wmm_ac_params[1] = ac_bk;
     iconf->wmm_ac_params[2] = ac_vi;
     iconf->wmm_ac_params[3] = ac_vo;
+
+#if defined(MXL_WIFI)
+    iconf->he_mu_edca.he_qos_info |= HE_QOS_INFO_QUEUE_REQUEST;
+    iconf->he_mu_edca.he_mu_ac_be_param[HE_MU_AC_PARAM_ECW_IDX] |=
+        set_he_cap(15, HE_MU_AC_PARAM_ECWMIN);
+    iconf->he_mu_edca.he_mu_ac_be_param[HE_MU_AC_PARAM_ECW_IDX] |=
+        set_he_cap(15, HE_MU_AC_PARAM_ECWMAX);
+    iconf->he_mu_edca.he_mu_ac_be_param[HE_MU_AC_PARAM_TIMER_IDX] =
+        5 & 0xff;
+    iconf->he_mu_edca.he_mu_ac_bk_param[HE_MU_AC_PARAM_ACI_IDX] |=
+        set_he_cap(1, HE_MU_AC_PARAM_ACI);
+    iconf->he_mu_edca.he_mu_ac_bk_param[HE_MU_AC_PARAM_ECW_IDX] |=
+        set_he_cap(15, HE_MU_AC_PARAM_ECWMIN);
+    iconf->he_mu_edca.he_mu_ac_bk_param[HE_MU_AC_PARAM_ECW_IDX] |=
+        set_he_cap(15, HE_MU_AC_PARAM_ECWMAX);
+    iconf->he_mu_edca.he_mu_ac_bk_param[HE_MU_AC_PARAM_TIMER_IDX] =
+        5 & 0xff;
+    iconf->he_mu_edca.he_mu_ac_vi_param[HE_MU_AC_PARAM_ECW_IDX] |=
+        set_he_cap(15, HE_MU_AC_PARAM_ECWMIN);
+    iconf->he_mu_edca.he_mu_ac_vi_param[HE_MU_AC_PARAM_ECW_IDX] |=
+        set_he_cap(15, HE_MU_AC_PARAM_ECWMAX);
+    iconf->he_mu_edca.he_mu_ac_vi_param[HE_MU_AC_PARAM_ACI_IDX] |=
+        set_he_cap(2, HE_MU_AC_PARAM_ACI);
+    iconf->he_mu_edca.he_mu_ac_vi_param[HE_MU_AC_PARAM_TIMER_IDX] =
+        5 & 0xff;
+    iconf->he_mu_edca.he_mu_ac_vo_param[HE_MU_AC_PARAM_ACI_IDX] |=
+        set_he_cap(3, HE_MU_AC_PARAM_ACI);
+    iconf->he_mu_edca.he_mu_ac_vo_param[HE_MU_AC_PARAM_ECW_IDX] |=
+        set_he_cap(15, HE_MU_AC_PARAM_ECWMIN);
+    iconf->he_mu_edca.he_mu_ac_vo_param[HE_MU_AC_PARAM_ECW_IDX] |=
+        set_he_cap(15, HE_MU_AC_PARAM_ECWMAX);
+    iconf->he_mu_edca.he_mu_ac_vo_param[HE_MU_AC_PARAM_TIMER_IDX] =
+        5 & 0xff;
+#endif
 
     iconf->tx_queue[0] = txq_vo;
     iconf->tx_queue[1] = txq_vi;
