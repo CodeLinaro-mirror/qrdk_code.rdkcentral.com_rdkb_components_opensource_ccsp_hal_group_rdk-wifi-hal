@@ -18,7 +18,7 @@
 #include <rdk_nl80211_hal.h>
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT 
 
-#if defined(XB10_PORT) || defined(SCXER10_PORT)
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT)
 #undef ENABLE
 #undef BW_20MHZ
 #undef BW_40MHZ
@@ -33,7 +33,7 @@
 #else
 #include <wifi/wlioctl.h>
 #endif
-#endif // XB10_PORT
+#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT
 
 #if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
 static bool l_eht_set = false;
@@ -242,6 +242,34 @@ int platform_pre_init()
     return 0;
 }
 
+static int enable_spect_management(int radio_index, int enable)
+{
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+    char radio_dev[IFNAMSIZ];
+
+    snprintf(radio_dev, sizeof(radio_dev), "wl%d", radio_index);
+
+    if (wl_ioctl(radio_dev, WLC_DOWN, NULL, 0) < 0) {
+        wifi_hal_error_print("%s:%d failed to set radio down for %s, err: %d (%s)\n", __func__,
+            __LINE__, radio_dev, errno, strerror(errno));
+        return -1;
+    }
+
+    if (wl_ioctl(radio_dev, WLC_SET_SPECT_MANAGMENT, &enable, sizeof(enable)) < 0) {
+        wifi_hal_error_print("%s:%d failed to set spect mgt to %d for %s, err: %d (%s)\n",
+            __func__, __LINE__, enable, radio_dev, errno, strerror(errno));
+        return -1;
+    }
+
+    if (wl_ioctl(radio_dev, WLC_UP, NULL, 0) < 0) {
+        wifi_hal_error_print("%s:%d failed to set radio up for %s, err: %d (%s)\n", __func__,
+            __LINE__, radio_dev, errno, strerror(errno));
+        return -1;
+    }
+#endif // TCXB7_PORT || TCXB8_PORT
+    return 0;
+}
+
 int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
 {
     if ((index < 0) || (operationParam == NULL)) {
@@ -410,6 +438,18 @@ int platform_post_init(wifi_vap_info_map_t *vap_map)
                 wifi_hal_error_print("%s:%d: vap_map NULL for radio_index:%d\r\n", __func__, __LINE__, i);
             }
         }
+    }
+
+    snprintf(param_name, sizeof(param_name), "wl%d_reg_mode", index);
+    if (operationParam->DfsEnabled) {
+        set_string_nvram_param(param_name, "h");
+    } else {
+        set_string_nvram_param(param_name, "d");
+    }
+
+    if (radio->oper_param.DfsEnabled != operationParam->DfsEnabled) {
+        /* sometimes spectrum management is not enabled by nvram */
+        enable_spect_management(index, operationParam->DfsEnabled);
     }
 
     return 0;
@@ -922,16 +962,87 @@ int platform_set_radio(wifi_radio_index_t index, wifi_radio_operationParam_t *op
     sprintf(param_name, "wl%d_bcn", index);
     set_decimal_nvram_param(param_name, operationParam->beaconInterval);
 
-    memset(param_name, 0, sizeof(param_name));
-    sprintf(param_name, "wl%d_reg_mode", index);
-    if(operationParam->DfsEnabled) {
-        set_string_nvram_param(param_name, "h");
-    } else {
-        set_string_nvram_param(param_name, "d");
-    }
-
     return 0;
 }
+
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+
+#define ASSOC_DRIVER_CTRL 0
+#define ASSOC_HOSTAP_STATUS_CTRL 1
+#define ASSOC_HOSTAP_FULL_CTRL 2
+
+static int platform_set_hostap_ctrl(wifi_radio_info_t *radio, uint vap_index, int enable)
+{
+    int assoc_ctrl;
+    char buf[128] = {0};
+    char interface_name[8] = {0};
+    struct maclist *maclist = (struct maclist *)buf;
+
+    if (get_interface_name_from_vap_index(vap_index, interface_name) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d failed to get interface name for vap index: %d, err: %d (%s)\n",
+            __func__, __LINE__, vap_index, errno, strerror(errno));
+        return RETURN_ERR;
+    }
+
+    if (wl_iovar_set(interface_name, "usr_beacon", &enable, sizeof(enable)) < 0) {
+        wifi_hal_error_print("%s:%d failed to set usr_beacon %d for %s, err: %d (%s)\n", __func__,
+            __LINE__, enable, interface_name, errno, strerror(errno));
+        return RETURN_ERR;
+    }
+
+    if (wl_iovar_set(interface_name, "usr_probresp", &enable, sizeof(enable)) < 0) {
+        wifi_hal_error_print("%s:%d failed to set usr_probresp %d for %s, err: %d (%s)\n", __func__,
+            __LINE__, enable, interface_name, errno, strerror(errno));
+        return RETURN_ERR;
+    }
+
+    maclist->count = 0;
+    if (wl_ioctl(interface_name, WLC_SET_PROBE_FILTER, maclist, sizeof(maclist->count)) < 0) {
+        wifi_hal_error_print("%s:%d failed to reset probe filter for %s, err: %d (%s)\n", __func__,
+            __LINE__, interface_name, errno, strerror(errno));
+        return RETURN_ERR;
+    }
+
+    if (enable) {
+        maclist->count = 1;
+        memset(&maclist->ea[0], 0xff, sizeof(maclist->ea[0]));
+        if (wl_ioctl(interface_name, WLC_SET_PROBE_FILTER, maclist, sizeof(buf)) < 0) {
+            wifi_hal_error_print("%s:%d failed to set probe filter for %s, err: %d (%s)\n",
+                __func__, __LINE__, interface_name, errno, strerror(errno));
+            return RETURN_ERR;
+        }
+    }
+
+    if (enable) {
+        assoc_ctrl = ASSOC_HOSTAP_FULL_CTRL;
+    } else if (radio->oper_param.band != WIFI_FREQUENCY_6_BAND &&
+        is_wifi_hal_vap_hotspot_open(vap_index) && is_wifi_hal_vap_hotspot_secure(vap_index)) {
+        assoc_ctrl = ASSOC_HOSTAP_STATUS_CTRL;
+    } else {
+        assoc_ctrl = ASSOC_DRIVER_CTRL;
+    }
+
+    if (wl_ioctl(interface_name, WLC_DOWN, NULL, 0) < 0) {
+         wifi_hal_error_print("%s:%d failed to set interface down for %s, err: %d (%s)\n", __func__,
+             __LINE__, interface_name, errno, strerror(errno));
+         return RETURN_ERR;
+    }
+
+    if (wl_iovar_set(interface_name, "split_assoc_req", &assoc_ctrl, sizeof(assoc_ctrl)) < 0) {
+        wifi_hal_error_print("%s:%d failed to set split_assoc_req %d for %s, err: %d (%s)\n",
+            __func__, __LINE__, assoc_ctrl, interface_name, errno, strerror(errno));
+        return RETURN_ERR;
+    }
+
+    if (wl_ioctl(interface_name, WLC_UP, NULL, 0) < 0) {
+         wifi_hal_error_print("%s:%d failed to set interface up for %s, err: %d (%s)\n", __func__,
+             __LINE__, interface_name, errno, strerror(errno));
+         return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+#endif // TCXB7_PORT || TCXB8_PORT
 
 int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
 {
@@ -973,7 +1084,10 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
         set_decimal_nvram_param(param_name, 1);
 
         if (map->vap_array[index].vap_mode == wifi_vap_mode_ap) {
-
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+            platform_set_hostap_ctrl(radio, map->vap_array[index].vap_index,
+                map->vap_array[index].u.bss_info.hostap_mgt_frame_ctrl);
+#endif
             prepare_param_name(param_name, interface_name, "_akm");
             memset(temp_buff, 0 ,sizeof(temp_buff));
             if (get_security_mode_str_from_int(map->vap_array[index].u.bss_info.security.mode, map->vap_array[index].vap_index, temp_buff) == RETURN_OK) {
@@ -1224,6 +1338,23 @@ int platform_flags_init(int *flags)
 
 int platform_get_aid(void* priv, u16* aid, const u8* addr)
 {
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+    int ret;
+    sta_info_t sta_info;
+    wifi_interface_info_t *interface = (wifi_interface_info_t *)priv;
+
+    ret = wl_iovar_getbuf(interface->name, "sta_info", addr, ETHER_ADDR_LEN, &sta_info,
+        sizeof(sta_info));
+    if (ret < 0) {
+        wifi_hal_error_print("%s:%d failed to get sta info, err: %d (%s)\n", __func__, __LINE__,
+            errno, strerror(errno));
+        return RETURN_ERR;
+    }
+
+    *aid = sta_info.aid;
+
+    wifi_hal_dbg_print("%s:%d sta aid %d\n", __func__, __LINE__, *aid);
+#endif // TCXB7_PORT || TCXB8_PORT
     return 0;
 }
 
@@ -2456,7 +2587,7 @@ int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *oper
     return RETURN_OK;
 }
 
-#if defined(XB10_PORT) || defined(SCXER10_PORT)
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT)
 
 static int get_rates(char *ifname, int *rates, size_t rates_size, unsigned int *num_rates)
 {
@@ -2509,10 +2640,20 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
     // Set values from driver beacon, NL values are not valid.
     static const u8 ext_cap[] = { 0x85, 0x00, 0x08, 0x02, 0x01, 0x00, 0x00, 0x40, 0x00, 0x40,
         0x20 };
-    static const u8 ext_cap_mask[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff };
     static const u8 ht_mcs[16] = { 0xff, 0xff, 0xff, 0xff };
-
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+    static const u8 he_mac_cap[HE_MAX_MAC_CAPAB_SIZE] = { 0x05, 0x00, 0x18, 0x12, 0x00, 0x10 };
+    static const u8 he_mcs[HE_MAX_MCS_CAPAB_SIZE] = { 0xaa, 0xff, 0xaa, 0xff };
+    static const u8 he_ppet[HE_MAX_PPET_CAPAB_SIZE] = { 0x1b, 0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71 };
+#endif // TCXB7_PORT || TCXB8_PORT
+#if defined(TCXB7_PORT)
+    static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x22, 0x20, 0x02, 0xc0, 0x0f, 0x03, 0x95,
+        0x18, 0x00, 0xcc, 0x00 };
+#endif // TCXB7_PORT
+#if defined(TCXB8_PORT)
+    static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x22, 0x20, 0x02, 0xc0, 0x02, 0x03, 0x95,
+        0x00, 0x00, 0xcc, 0x00 };
+#endif // TCXB8_PORT
     struct hostapd_iface *iface = &interface->u.ap.iface;
 
     radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_AP_UAPSD;
@@ -2521,8 +2662,8 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
     radio->driver_data.extended_capa = malloc(sizeof(ext_cap));
     memcpy(radio->driver_data.extended_capa, ext_cap, sizeof(ext_cap));
     free(radio->driver_data.extended_capa_mask);
-    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap_mask));
-    memcpy(radio->driver_data.extended_capa_mask, ext_cap_mask, sizeof(ext_cap_mask));
+    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap));
+    memcpy(radio->driver_data.extended_capa_mask, ext_cap, sizeof(ext_cap));
     radio->driver_data.extended_capa_len = sizeof(ext_cap);
 
     for (int i = 0; i < iface->num_hw_features; i++) {
@@ -2530,6 +2671,15 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
         iface->hw_features[i].a_mpdu_params &= ~(0x07 << 2);
         iface->hw_features[i].a_mpdu_params |= 0x05 << 2;
         memcpy(iface->hw_features[i].mcs_set, ht_mcs, sizeof(ht_mcs));
+
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mac_cap, he_mac_cap,
+            sizeof(he_mac_cap));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].phy_cap, he_phy_cap,
+            sizeof(he_phy_cap));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mcs, he_mcs, sizeof(he_mcs));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].ppet, he_ppet, sizeof(he_ppet));
+#endif // TCXB7_PORT || TCXB8_PORT
 
         for (int ch = 0; ch < iface->hw_features[i].num_channels; ch++) {
             iface->hw_features[i].channels[ch].max_tx_power = 30; // dBm
@@ -2541,11 +2691,23 @@ static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_
 {
     static const u8 ext_cap[] = { 0x84, 0x00, 0x08, 0x02, 0x01, 0x00, 0x00, 0x40, 0x00, 0x40,
         0x20 };
-    static const u8 ext_cap_mask[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff };
     static const u8 ht_mcs[16] = { 0xff, 0xff, 0xff, 0xff };
     static const u8 vht_mcs[8] = { 0xaa, 0xff, 0x00, 0x00, 0xaa, 0xff, 0x00, 0x20 };
-
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+    static const u8 he_mac_cap[HE_MAX_MAC_CAPAB_SIZE] = { 0x05, 0x00, 0x18, 0x12, 0x00, 0x10 };
+    static const u8 he_mcs[HE_MAX_MCS_CAPAB_SIZE] = { 0xaa, 0xff, 0xaa, 0xff, 0xaa, 0xff, 0xaa,
+        0xff };
+    static const u8 he_ppet[HE_MAX_PPET_CAPAB_SIZE] = { 0x7b, 0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71,
+        0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71 };
+#endif // TCXB7_PORT || TCXB8_PORT
+#if defined(TCXB7_PORT)
+    static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x4c, 0x20, 0x02, 0xc0, 0x6f, 0x1b, 0x95,
+        0x18, 0x00, 0xcc, 0x00 };
+#endif // TCXB7_PORT
+#if defined(TCXB8_PORT)
+    static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x4c, 0x20, 0x02, 0xc0, 0x02, 0x1b, 0x95,
+        0x00, 0x00, 0xcc, 0x00 };
+#endif // TCXB8_PORT
     struct hostapd_iface *iface = &interface->u.ap.iface;
 
     radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_AP_UAPSD | WPA_DRIVER_FLAGS_DFS_OFFLOAD;
@@ -2554,8 +2716,8 @@ static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_
     radio->driver_data.extended_capa = malloc(sizeof(ext_cap));
     memcpy(radio->driver_data.extended_capa, ext_cap, sizeof(ext_cap));
     free(radio->driver_data.extended_capa_mask);
-    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap_mask));
-    memcpy(radio->driver_data.extended_capa_mask, ext_cap_mask, sizeof(ext_cap_mask));
+    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap));
+    memcpy(radio->driver_data.extended_capa_mask, ext_cap, sizeof(ext_cap));
     radio->driver_data.extended_capa_len = sizeof(ext_cap);
 
     for (int i = 0; i < iface->num_hw_features; i++) {
@@ -2569,6 +2731,15 @@ static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_
         iface->hw_features[i].vht_capab = 0x0f8b69b6;
 #endif
         memcpy(iface->hw_features[i].vht_mcs_set, vht_mcs, sizeof(vht_mcs));
+
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mac_cap, he_mac_cap,
+            sizeof(he_mac_cap));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].phy_cap, he_phy_cap,
+            sizeof(he_phy_cap));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mcs, he_mcs, sizeof(he_mcs));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].ppet, he_ppet, sizeof(he_ppet));
+#endif
 
         for (int ch = 0; ch < iface->hw_features[i].num_channels; ch++) {
             if (iface->hw_features[i].channels[ch].flag & HOSTAPD_CHAN_RADAR) {
@@ -2590,17 +2761,23 @@ static void platform_get_radio_caps_6g(wifi_radio_info_t *radio, wifi_interface_
 {
     static const u8 ext_cap[] = { 0x84, 0x00, 0x48, 0x02, 0x01, 0x00, 0x00, 0x40, 0x00, 0x40,
         0x21 };
-    static const u8 ext_cap_mask[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+    static const u8 he_mac_cap[HE_MAX_MAC_CAPAB_SIZE] = { 0x05, 0x00, 0x18, 0x12, 0x00, 0x10 };
+    static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x4c, 0x20, 0x02, 0xc0, 0x02, 0x1b, 0x95,
+        0x00, 0x00, 0xcc, 0x00 };
+    static const u8 he_mcs[HE_MAX_MCS_CAPAB_SIZE] = { 0xaa, 0xff, 0xaa, 0xff, 0xaa, 0xff, 0xaa,
         0xff };
-
+    static const u8 he_ppet[HE_MAX_PPET_CAPAB_SIZE] = { 0x7b, 0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71,
+        0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71 };
+#endif // TCXB7_PORT || TCXB8_PORT
     struct hostapd_iface *iface = &interface->u.ap.iface;
 
     free(radio->driver_data.extended_capa);
     radio->driver_data.extended_capa = malloc(sizeof(ext_cap));
     memcpy(radio->driver_data.extended_capa, ext_cap, sizeof(ext_cap));
     free(radio->driver_data.extended_capa_mask);
-    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap_mask));
-    memcpy(radio->driver_data.extended_capa_mask, ext_cap_mask, sizeof(ext_cap_mask));
+    radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap));
+    memcpy(radio->driver_data.extended_capa_mask, ext_cap, sizeof(ext_cap));
     radio->driver_data.extended_capa_len = sizeof(ext_cap);
 
     // MBSSID is not supported
@@ -2608,6 +2785,16 @@ static void platform_get_radio_caps_6g(wifi_radio_info_t *radio, wifi_interface_
         ~(1 << (WLAN_EXT_CAPAB_MULTIPLE_BSSID % 8));
 
     for (int i = 0; i < iface->num_hw_features; i++) {
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT)
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mac_cap, he_mac_cap,
+            sizeof(he_mac_cap));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].phy_cap, he_phy_cap,
+            sizeof(he_phy_cap));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mcs, he_mcs, sizeof(he_mcs));
+        memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].ppet, he_ppet, sizeof(he_ppet));
+        iface->hw_features[i].he_capab[IEEE80211_MODE_AP].he_6ghz_capa = 0x06bd;
+#endif // TCXB7_PORT || TCXB8_PORT
+
         for (int ch = 0; ch < iface->hw_features[i].num_channels; ch++) {
             iface->hw_features[i].channels[ch].max_tx_power = 30; // dBm
         }
@@ -2657,7 +2844,7 @@ int platform_get_radio_caps(wifi_radio_index_t index)
 {
     return RETURN_OK;
 }
-#endif // XB10_PORT
+#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT
 
 #if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
 static bool platform_radio_state(wifi_radio_index_t index)

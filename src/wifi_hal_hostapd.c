@@ -227,6 +227,7 @@ void init_hostap_bss(wifi_interface_info_t *interface)
     conf->broadcast_deauth = 1;
 
 #ifdef CONFIG_MBO
+    conf->mbo_enabled = 0;
 //Not Defined
     conf->mbo_cell_data_conn_pref = -1;
 #endif /* CONFIG_MBO */
@@ -258,6 +259,11 @@ void init_hostap_bss(wifi_interface_info_t *interface)
 
     /* Default to strict CRL checking. */
     conf->check_crl_strict = 1;
+
+#ifdef CONFIG_BSS_LOAD
+    // updated by driver
+    conf->bss_load_update_period = 360000;
+#endif
 
     /* Vendor Specific IE */
     platform_get_vendor_oui_t platform_get_vendor_oui_fn = get_platform_vendor_oui_fn();
@@ -913,7 +919,7 @@ static void wifi_hal_wps_init(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
 }
 #endif /* defined(CONFIG_WPS) */
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT)
+#if defined(CONFIG_HW_CAPABILITIES)
 static struct hostapd_channel_data *hw_mode_get_channel(struct hostapd_hw_modes *mode, int freq,
     int *chan)
 {
@@ -1128,6 +1134,15 @@ int update_hostap_bss(wifi_interface_info_t *interface)
         conf->hs20_release = 0;
         conf->disable_dgaf = 0;
     }
+
+#if defined(CONFIG_MBO)
+    conf->mbo_enabled = vap->u.bss_info.mbo_enabled;
+    /* MBO with WPA2 requires PMF */
+    if ((conf->wpa & 2) && conf->ieee80211w == NO_MGMT_FRAME_PROTECTION) {
+        conf->mbo_enabled = false;
+    }
+#endif /* defined(CONFIG_MBO) */
+
     return RETURN_OK;
 }
 
@@ -1153,10 +1168,6 @@ int init_hostap_hw_features(wifi_interface_info_t *interface)
 
     if (iface->num_hw_features < 1) {
         return RETURN_ERR;
-    }
-
-    for (int n = 0; n < iface->num_hw_features; n++) {
-         memcpy(&radio->hw_modes[n], &iface->hw_features[n], sizeof(struct hostapd_hw_modes));
     }
 
     nlmode = wpa_driver_nl80211_if_type(WPA_IF_AP_BSS);
@@ -1357,7 +1368,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     get_coutry_str_from_code(param->countryCode, country);
     iface->freq = ieee80211_chan_to_freq(country, param->op_class, param->channel);
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT)
+#if defined(CONFIG_HW_CAPABILITIES)
     iface->current_mode = get_hw_mode(iface);
     if (iface->current_mode == NULL) {
         wifi_hal_error_print("%s:%d failed to get mode, interface: %s hw mode: %d, freq: %d\n",
@@ -1508,7 +1519,7 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         interface->u.ap.iface_initialized = true;
     }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT)
     iface->drv_flags = radio->driver_data.capa.flags;
 #if HOSTAPD_VERSION >= 210
     iface->drv_flags2 = radio->driver_data.capa.flags2;
@@ -1727,8 +1738,14 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     iconf->rts_threshold = 2347; /* use driver default: 2347 */
     iconf->fragm_threshold = 2346; /* user driver default: 2346 */
 
-    iconf->local_pwr_constraint = 0;
-    iconf->spectrum_mgmt_required = 1;
+    if (param->DfsEnabled == true) {
+        /* updated by driver */
+        iconf->local_pwr_constraint = 0;
+        iconf->spectrum_mgmt_required = 1;
+    } else {
+        iconf->local_pwr_constraint = -1;
+        iconf->spectrum_mgmt_required = 0;
+    }
 
     iconf->wmm_ac_params[0] = ac_be;
     iconf->wmm_ac_params[1] = ac_bk;
@@ -1774,7 +1791,7 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
     iconf->tx_queue[2] = txq_be;
     iconf->tx_queue[3] = txq_bk;
 
-#if !defined(CONFIG_HW_CAPABILITIES) && !defined(CMXB7_PORT)
+#if !defined(CONFIG_HW_CAPABILITIES)
     iconf->ht_capab = HT_CAP_INFO_SMPS_DISABLED;
 #endif
     iconf->ap_table_max_size = 255;
@@ -1812,7 +1829,7 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
 
     iconf->ht_rifs = radio->oper_param.band == WIFI_FREQUENCY_2_4_BAND;
 #endif
-    iconf->obss_interval = 300;
+    iconf->obss_interval = radio->oper_param.band == WIFI_FREQUENCY_2_4_BAND ? 300 : 0;
 
     iconf->rssi_reject_assoc_rssi = 0;
     iconf->rssi_reject_assoc_timeout = 3;
