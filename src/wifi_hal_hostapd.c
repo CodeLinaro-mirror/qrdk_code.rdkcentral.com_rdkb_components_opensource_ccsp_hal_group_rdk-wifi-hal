@@ -945,10 +945,22 @@ static struct hostapd_channel_data *hw_mode_get_channel(struct hostapd_hw_modes 
 
 static struct hostapd_hw_modes *get_hw_mode(struct hostapd_iface *iface)
 {
+    enum hostapd_hw_mode hw_mode = iface->conf->hw_mode;
+
     for (int i = 0; i < iface->num_hw_features; i++) {
-        if (iface->hw_features[i].mode == iface->conf->hw_mode && iface->freq > 0 &&
+        if (iface->hw_features[i].mode == hw_mode && iface->freq > 0 &&
             hw_mode_get_channel(&iface->hw_features[i], iface->freq, NULL)) {
             return &iface->hw_features[i];
+        }
+    }
+
+    if (hw_mode == HOSTAPD_MODE_IEEE80211G) {
+        hw_mode = HOSTAPD_MODE_IEEE80211B;
+        for (int i = 0; i < iface->num_hw_features; i++) {
+            if (iface->hw_features[i].mode == hw_mode && iface->freq > 0 &&
+                hw_mode_get_channel(&iface->hw_features[i], iface->freq, NULL)) {
+                return &iface->hw_features[i];
+            }
         }
     }
 
