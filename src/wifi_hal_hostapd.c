@@ -42,6 +42,7 @@
 
 #define MACF      "%02x:%02x:%02x:%02x:%02x:%02x"
 #define MAC_TO_MACF(addr)    addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]
+#define RADIUS_FALLBACK_TIMER_IN_SECS   12*60*60
 
 extern const struct wpa_driver_ops g_wpa_driver_nl80211_ops;
 
@@ -109,6 +110,8 @@ void init_radius_config(wifi_interface_info_t *interface)
         radius->num_acct_servers = 0;
         radius->auth_servers[0].shared_secret = shared_secret_1;
         radius->auth_servers[1].shared_secret = shared_secret_2;
+        radius->fallback_already_done = false;
+        radius->retry_primary_interval = RADIUS_FALLBACK_TIMER_IN_SECS;
 
         conf->nas_identifier = interface->u.ap.nas_identifier;
         char *wpa_passphrase = (char *)malloc(256);
