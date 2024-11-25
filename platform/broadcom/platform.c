@@ -2570,6 +2570,201 @@ INT wifi_getRadioChannelStats(INT radioIndex, wifi_channelStats_t *input_output_
     return RETURN_OK;
 }
 
+static int get_radio_diag_handler(struct nl_msg *msg, void *arg)
+{
+    int i;
+    struct nlattr *nlattr;
+    struct nlattr *tb[NL80211_ATTR_MAX + 1];
+    struct nlattr *tb_vendor[RDK_VENDOR_ATTR_MAX + 1];
+    struct nlattr *tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_MAX + 1];
+    struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
+    static struct nla_policy vendor_policy[RDK_VENDOR_ATTR_MAX + 1] = {
+        [RDK_VENDOR_ATTR_RADIO_INFO] = { .type = NLA_NESTED },
+    };
+    static struct nla_policy radio_diag_policy[RDK_VENDOR_ATTR_RADIO_INFO_MAX + 1] = {
+        [RDK_VENDOR_ATTR_RADIO_INFO_BYTES_SENT] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_BYTES_RECEIVED] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_SENT] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_RECEIVED] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_ERRORS_SENT] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_ERRORS_RECEIVED] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_DISCARD_PACKETS_SENT] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_DISCARD_PACKETS_RECEIVED] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_PLCP_ERRORS_COUNT] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_FCS_ERRORS_COUNT] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_INVALID_MAC_COUNT] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_OTHER_RECEIVED] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_NOISE_FLOOR] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_CHANNEL_UTILIZATION] = { .type = NLA_U64 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_ACTIVITY_FACTOR] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_CARRIERSENSE_THRESHOLD] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_RETRANSMISSION] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_MAX_NOISE_FLOOR] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_MIN_NOISE_FLOOR] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_MEDIAN_NOISE_FLOOR] = { .type = NLA_S32 },
+        [RDK_VENDOR_ATTR_RADIO_INFO_STATS_START_TIME] = { .type = NLA_U64 },
+    };
+    wifi_radioTrafficStats2_t *radioTrafficStats = arg;
+
+    if (nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL) <
+        0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor data\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (tb[NL80211_ATTR_VENDOR_DATA] == NULL) {
+        wifi_hal_error_print("%s:%d Vendor data is missing\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    nlattr = tb[NL80211_ATTR_VENDOR_DATA];
+    if (nla_parse(tb_vendor, RDK_VENDOR_ATTR_MAX, nla_data(nlattr), nla_len(nlattr),
+            vendor_policy) < 0) {
+        wifi_hal_error_print("%s:%d Failed to parse vendor attribute\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    for (i = 0; i <= RDK_VENDOR_ATTR_MAX; i++) {
+        if (vendor_policy[i].type != 0 && tb_vendor[i] == NULL) {
+            wifi_hal_error_print("%s:%d Vendor attribute %d is missing\n", __func__, __LINE__, i);
+            return NL_SKIP;
+        }
+    }
+
+    if (nla_parse_nested(tb_radio_info, RDK_VENDOR_ATTR_STA_INFO_MAX,
+            tb_vendor[RDK_VENDOR_ATTR_RADIO_INFO], radio_diag_policy)) {
+        wifi_hal_error_print("%s:%d Failed to parse radio info attribute\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    for (i = 0; i <= RDK_VENDOR_ATTR_RADIO_INFO_MAX; i++) {
+        if (radio_diag_policy[i].type != 0 && tb_radio_info[i] == NULL) {
+            wifi_hal_error_print("%s:%d radio info attribute %d is missing\n", __func__, __LINE__,
+                i);
+            return NL_SKIP;
+        }
+    }
+
+    radioTrafficStats->radio_BytesSent = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_BYTES_SENT]);
+    radioTrafficStats->radio_BytesReceived = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_BYTES_RECEIVED]);
+    radioTrafficStats->radio_PacketsSent = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_SENT]);
+    radioTrafficStats->radio_PacketsReceived = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_RECEIVED]);
+    radioTrafficStats->radio_ErrorsSent = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_ERRORS_SENT]);
+    radioTrafficStats->radio_ErrorsReceived = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_ERRORS_RECEIVED]);
+    radioTrafficStats->radio_DiscardPacketsSent = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_DISCARD_PACKETS_SENT]);
+    radioTrafficStats->radio_DiscardPacketsReceived = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_DISCARD_PACKETS_RECEIVED]);
+    radioTrafficStats->radio_PLCPErrorCount = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_PLCP_ERRORS_COUNT]);
+    radioTrafficStats->radio_FCSErrorCount = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_FCS_ERRORS_COUNT]);
+    radioTrafficStats->radio_InvalidMACCount = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_INVALID_MAC_COUNT]);
+    radioTrafficStats->radio_PacketsOtherReceived = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_PACKETS_OTHER_RECEIVED]);
+    radioTrafficStats->radio_NoiseFloor = nla_get_s32(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_NOISE_FLOOR]);
+    radioTrafficStats->radio_ChannelUtilization = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_CHANNEL_UTILIZATION]);
+    radioTrafficStats->radio_ActivityFactor = nla_get_s32(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_ACTIVITY_FACTOR]);
+    radioTrafficStats->radio_CarrierSenseThreshold_Exceeded = nla_get_s32(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_CARRIERSENSE_THRESHOLD]);
+    radioTrafficStats->radio_RetransmissionMetirc = nla_get_s32(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_RETRANSMISSION]);
+    radioTrafficStats->radio_MaximumNoiseFloorOnChannel = nla_get_s32(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_MAX_NOISE_FLOOR]);
+    radioTrafficStats->radio_MinimumNoiseFloorOnChannel = nla_get_s32(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_MIN_NOISE_FLOOR]);
+    radioTrafficStats->radio_MedianNoiseFloorOnChannel = nla_get_s32(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_MEDIAN_NOISE_FLOOR]);
+    radioTrafficStats->radio_StatisticsStartTime = nla_get_u64(
+        tb_radio_info[RDK_VENDOR_ATTR_RADIO_INFO_STATS_START_TIME]);
+
+    wifi_hal_dbg_print(
+        "%s:%d radio_BytesSent %lu radio_BytesReceived %lu radio_PacketsSent %lu "
+        "radio_PacketsReceived %lu radio_ErrorsSent %lu radio_ErrorsReceived %lu "
+        "radio_DiscardPacketsSent %lu radio_DiscardPacketsReceived %lu radio_PLCPErrorCount %lu "
+        "radio_FCSErrorCount %lu radio_InvalidMACCount %lu radio_PacketsOtherReceived %lu "
+        "radio_NoiseFloor %d radio_ChannelUtilization %lu radio_ActivityFactor %d "
+        "radio_CarrierSenseThreshold_Exceeded %d radio_RetransmissionMetirc %d, "
+        "radio_MaximumNoiseFloorOnChannel %d radio_MinimumNoiseFloorOnChannel %d "
+        "radio_MedianNoiseFloorOnChannel %d radio_StatisticsStartTime %lu",
+        __func__, __LINE__, radioTrafficStats->radio_BytesSent,
+        radioTrafficStats->radio_BytesReceived, radioTrafficStats->radio_PacketsSent,
+        radioTrafficStats->radio_PacketsReceived, radioTrafficStats->radio_ErrorsSent,
+        radioTrafficStats->radio_ErrorsReceived, radioTrafficStats->radio_DiscardPacketsSent,
+        radioTrafficStats->radio_DiscardPacketsReceived, radioTrafficStats->radio_PLCPErrorCount,
+        radioTrafficStats->radio_FCSErrorCount, radioTrafficStats->radio_InvalidMACCount,
+        radioTrafficStats->radio_PacketsOtherReceived, radioTrafficStats->radio_NoiseFloor,
+        radioTrafficStats->radio_ChannelUtilization, radioTrafficStats->radio_ActivityFactor,
+        radioTrafficStats->radio_CarrierSenseThreshold_Exceeded,
+        radioTrafficStats->radio_RetransmissionMetirc,
+        radioTrafficStats->radio_MaximumNoiseFloorOnChannel,
+        radioTrafficStats->radio_MinimumNoiseFloorOnChannel,
+        radioTrafficStats->radio_MedianNoiseFloorOnChannel,
+        radioTrafficStats->radio_StatisticsStartTime);
+    return NL_SKIP;
+}
+
+static int get_radio_diagnostics(wifi_interface_info_t *interface,
+    wifi_radioTrafficStats2_t *radioTrafficStats)
+{
+    struct nl_msg *msg;
+    int ret = RETURN_ERR;
+
+    wifi_hal_dbg_print("%s:%d Entering\n", __func__, __LINE__);
+    msg = nl80211_drv_vendor_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, OUI_COMCAST,
+        RDK_VENDOR_NL80211_SUBCMD_GET_RADIO_INFO);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d Failed to create NL command\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    ret = nl80211_send_and_recv(msg, get_radio_diag_handler, radioTrafficStats, NULL, NULL);
+    if (ret) {
+        wifi_hal_error_print("%s:%d Failed to send NL message\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+
+INT wifi_getRadioTrafficStats2(INT radioIndex, wifi_radioTrafficStats2_t *radioTrafficStats)
+{
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+
+    wifi_hal_dbg_print("%s:%d: Get radio traffic stats for index: %d\n", __func__, __LINE__,
+        radioIndex);
+
+    radio = get_radio_by_rdk_index(radioIndex);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get radio for index: %d\n", __func__, __LINE__,
+            radioIndex);
+        return RETURN_ERR;
+    }
+
+    interface = get_primary_interface(radio);
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get interface for radio index: %d\n", __func__,
+            __LINE__, radioIndex);
+        return RETURN_ERR;
+    }
+    if (get_radio_diagnostics(interface, radioTrafficStats)) {
+        wifi_hal_error_print("%s:%d: Failed to get radio diagnostics stats for radio index: %d\n",
+            __func__, __LINE__, radioIndex);
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT
 
 int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
