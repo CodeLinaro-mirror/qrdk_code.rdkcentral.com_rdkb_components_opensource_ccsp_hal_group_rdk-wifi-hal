@@ -522,6 +522,23 @@ INT wifi_hal_send_mgmt_frame_response(int ap_index, int type, int status, int st
     return RETURN_OK;
 }
 
+void wifi_hal_deauth(int vap_index, int status, uint8_t *mac)
+{
+    u8 own_addr[ETH_ALEN];
+    wifi_interface_info_t *interface = get_interface_by_vap_index(vap_index);
+    struct hostapd_data *hapd = &interface->u.ap.hapd;
+
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    memcpy(own_addr, hapd->own_addr, ETH_ALEN);
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+#if HOSTAPD_VERSION >= 211 //2.11
+    wifi_drv_sta_deauth(interface, own_addr, mac, status, 0);
+#else
+    wifi_drv_sta_deauth(interface, own_addr, mac, status);
+#endif
+    return;
+}
+
 #if defined(CONFIG_IEEE80211BE) && defined(SCXER10_PORT) && defined(KERNEL_NO_320MHZ_SUPPORT)
 INT _wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 
