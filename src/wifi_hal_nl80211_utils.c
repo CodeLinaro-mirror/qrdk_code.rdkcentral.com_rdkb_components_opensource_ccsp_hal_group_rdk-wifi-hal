@@ -3118,7 +3118,7 @@ int create_ecomode_interfaces(void)
           radio = &g_wifi_hal.radio_info[g_wifi_hal.num_radios];
           memset((unsigned char *)radio, 0, sizeof(wifi_radio_info_t));
           radio->radio_presence = false;
-          radio->index =  l_radio_interface_map[radioIndex].radio_index; // Random index values causes set_interface_properties failing in update vap info
+          radio->index =  l_radio_interface_map[radioIndex].phy_index;
           radio->rdk_radio_index = l_radio_interface_map[radioIndex].radio_index;
           radio->capab.index = radio->index;
           sprintf(radio->name, "%s", l_radio_interface_map[radioIndex].radio_name);
