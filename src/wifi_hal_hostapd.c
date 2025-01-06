@@ -110,11 +110,11 @@ void init_radius_config(wifi_interface_info_t *interface)
 void init_hostap_bss(wifi_interface_info_t *interface)
 {
     struct hostapd_bss_config *conf;
-    wifi_vap_info_t *vap;
-    int ap_index;
+   // wifi_vap_info_t *vap;
+    //int ap_index;
 
-    vap = &interface->vap_info;
-    ap_index = vap->vap_index;
+ //   vap = &interface->vap_info;
+   // ap_index = vap->vap_index;
     
     conf = &interface->u.ap.conf;
         
@@ -229,9 +229,7 @@ void init_hostap_bss(wifi_interface_info_t *interface)
     conf->max_auth_rounds_short = 50;
 #endif
 
-    if (is_wifi_hal_vap_hotspot(ap_index) == true) {
-        conf->send_probe_response = 1;
-    }
+    conf->send_probe_response = 1;
 
 #ifdef CONFIG_HS20
 //Not Defined
