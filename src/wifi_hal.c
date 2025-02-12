@@ -1125,6 +1125,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 #if defined(VNTXER5_PORT)
     char mld_ifname[32];
 #endif
+    int ret = RETURN_OK;
 
     RADIO_INDEX_ASSERT(index);
     NULL_PTR_ASSERT(map);
@@ -1294,7 +1295,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                         wifi_hal_info_print("%s:%d: interface:%s enable ap\n", __func__,
                             __LINE__, interface->name);
                         interface->beacon_set = 0;
-                        start_bss(interface);
+                        ret = start_bss(interface);
                         interface->bss_started = true;
                     }
                 } else {
@@ -1336,7 +1337,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                         wifi_hal_info_print("%s:%d: interface:%s enable ap\n", __func__,
                             __LINE__, interface->name);
                         interface->beacon_set = 0;
-                        start_bss(interface);
+                        ret = start_bss(interface);
                         interface->bss_started = true;
                     }
                     else {
@@ -1356,7 +1357,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                     wifi_hal_info_print("%s:%d: interface:%s enable ap\n", __func__,
                         __LINE__, interface->name);
                     interface->beacon_set = 0;
-                    start_bss(interface);
+                    ret = start_bss(interface);
                     interface->bss_started = true;
                 }
             }
@@ -1461,7 +1462,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
         set_vap_params_fn(index, map);
     }
 
-    return RETURN_OK;
+    return ret;
 }
 
 INT wifi_hal_kickAssociatedDevice(INT ap_index, mac_address_t mac)
